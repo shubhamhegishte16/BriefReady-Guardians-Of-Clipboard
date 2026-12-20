@@ -1,0 +1,275 @@
+import {
+  DEFAULT_SETTINGS,
+  DEFAULT_TEMPLATES,
+  INITIAL_SAMPLE_BRIEFS,
+} from "../data/seedData";
+import type {
+  AppSettings,
+  BriefTemplate,
+  ProjectBrief,
+  ProjectDomain,
+} from "../types/briefready";
+
+const KEYS = {
+  briefs: "briefready_briefs_v1",
+  templates: "briefready_custom_templates_v1",
+  settings: "briefready_settings_v1",
+  initialized: "briefready_initialized_v1",
+};
+
+export function loadBriefs(): ProjectBrief[] {
+  try {
+    const initialized = localStorage.getItem(KEYS.initialized);
+    const raw = localStorage.getItem(KEYS.briefs);
+    if (!initialized && !raw) {
+      localStorage.setItem(KEYS.initialized, "true");
+      localStorage.setItem(KEYS.briefs, JSON.stringify(INITIAL_SAMPLE_BRIEFS));
+      return INITIAL_SAMPLE_BRIEFS;
+    }
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return INITIAL_SAMPLE_BRIEFS;
+  }
+}
+
+export function saveBriefs(briefs: ProjectBrief[]): void {
+  try {
+    localStorage.setItem(KEYS.initialized, "true");
+    localStorage.setItem(KEYS.briefs, JSON.stringify(briefs));
+  } catch {
+    // Ignore quota errors gracefully
+  }
+}
+
+export function loadCustomTemplates(): BriefTemplate[] {
+  try {
+    const raw = localStorage.getItem(KEYS.templates);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveCustomTemplates(templates: BriefTemplate[]): void {
+  try {
+    localStorage.setItem(KEYS.templates, JSON.stringify(templates));
+  } catch {
+    // Ignore quota errors gracefully
+  }
+}
+
+export function loadSettings(): AppSettings {
+  try {
+    const raw = localStorage.getItem(KEYS.settings);
+    if (!raw) return DEFAULT_SETTINGS;
+    const parsed = JSON.parse(raw) as Partial<AppSettings>;
+    return {
+      ...DEFAULT_SETTINGS,
+      ...parsed,
+      profile: {
+        ...DEFAULT_SETTINGS.profile,
+        ...(parsed.profile ?? {}),
+      },
+    };
+  } catch {
+    return DEFAULT_SETTINGS;
+  }
+}
+
+export function saveSettings(settings: AppSettings): void {
+  try {
+    localStorage.setItem(KEYS.settings, JSON.stringify(settings));
+  } catch {
+    // Ignore quota errors gracefully
+  }
+}
+
+export function clearAllBriefHistory(): void {
+  try {
+    localStorage.setItem(KEYS.initialized, "true");
+    localStorage.setItem(KEYS.briefs, JSON.stringify([]));
+  } catch {
+    // Ignore
+  }
+}
+
+export function getBriefReadyStorageBytes(): number {
+  try {
+    let total = 0;
+    Object.values(KEYS).forEach((key) => {
+      const value = localStorage.getItem(key);
+      if (value) {
+        total += key.length + value.length;
+      }
+    });
+    return total * 2; // Approximate UTF-16 byte count
+  } catch {
+    return 0;
+  }
+}
+
+export function formatStorageSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+export function getAllTemplates(custom: BriefTemplate[]): BriefTemplate[] {
+  return [...DEFAULT_TEMPLATES, ...custom];
+}
+
+export function uid(prefix = "id"): string {
+  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
+export function createDraftBriefFromRequest(
+  message: string,
+  domain: ProjectDomain
+): ProjectBrief {
+  const now = new Date().toISOString();
+  const trimmed = message.trim();
+  const firstLine = trimmed.split(/[.!?\n]/)[0]?.trim() || "New Project Brief";
+  const shortTitle =
+    firstLine.length > 48 ? `${firstLine.slice(0, 48).trim()}…` : firstLine;
+  const snippet =
+    trimmed.length > 64 ? `${trimmed.slice(0, 64).trim()}…` : trimmed;
+
+  return {
+    id: uid("brief"),
+    title: shortTitle,
+    subtitle: snippet,
+    domain,
+    status: "Draft",
+    createdAt: now,
+    updatedAt: now,
+    clientMessage: trimmed,
+    isDraftFromBackendMissing: true,
+    sourceLabel: "Local Draft",
+    requirements: [],
+    scopeLedger: [],
+    deliverables: [],
+    clarificationQuestions: [],
+  };
+}
+
+export function createBriefFromTemplate(template: BriefTemplate): ProjectBrief {
+  const now = new Date().toISOString();
+  return {
+    id: uid("brief"),
+    title: template.title,
+    subtitle: template.description,
+    domain: template.domain,
+    status: "Draft",
+    createdAt: now,
+    updatedAt: now,
+    clientMessage: template.sampleRequest,
+    sourceLabel: "From Template",
+    requirements: template.defaultRequirements.map((r) => ({
+      ...r,
+      id: uid("req"),
+    })),
+    scopeLedger: template.defaultScopeLedger.map((s) => ({
+      ...s,
+      id: uid("scope"),
+    })),
+    deliverables: template.defaultDeliverables.map((d) => ({
+      ...d,
+      id: uid("del"),
+    })),
+    clarificationQuestions: template.defaultQuestions.map((q) => ({
+      ...q,
+      id: uid("q"),
+    })),
+  };
+}
+
+export function formatBriefAsMarkdown(
+  brief: ProjectBrief,
+  settings: AppSettings
+): string {
+  const lines: string[] = [
+    `# ${brief.title}`,
+    `**Domain:** ${brief.domain}  |  **Status:** ${brief.status}  |  **Updated:** ${formatDate(brief.updatedAt)}`,
+    "",
+    "## Original Client Message",
+    brief.clientMessage || "_No client message provided._",
+    "",
+    "## Requirements",
+  ];
+
+  if (brief.requirements.length === 0) {
+    lines.push("_No requirements recorded yet._");
+  } else {
+    brief.requirements.forEach((req) => {
+      lines.push(`- **[${req.classification}] ${req.title}** — ${req.description}`);
+      if (settings.includeClientQuotes && req.evidenceQuote) {
+        lines.push(`  > "${req.evidenceQuote}"`);
+      }
+    });
+  }
+
+  lines.push("", "## Scope Ledger");
+  if (brief.scopeLedger.length === 0) {
+    lines.push("_No scope items recorded yet._");
+  } else {
+    brief.scopeLedger.forEach((item) => {
+      lines.push(`- **[${item.status}]** ${item.item}${item.notes ? ` — ${item.notes}` : ""}`);
+    });
+  }
+
+  if (settings.includeSuggestedDeliverables) {
+    lines.push("", "## Deliverables");
+    if (brief.deliverables.length === 0) {
+      lines.push("_No deliverables recorded yet._");
+    } else {
+      brief.deliverables.forEach((d) => {
+        lines.push(`- [${d.completed ? "x" : " "}] **${d.title}** — ${d.description}`);
+      });
+    }
+  }
+
+  if (settings.displayClarificationQuestions) {
+    lines.push("", "## Clarification Questions");
+    if (brief.clarificationQuestions.length === 0) {
+      lines.push("_No open clarification questions._");
+    } else {
+      brief.clarificationQuestions.forEach((q, idx) => {
+        lines.push(`${idx + 1}. **${q.question}**`);
+        if (q.reason) lines.push(`   - _Why:_ ${q.reason}`);
+        if (q.answered && q.answer) lines.push(`   - _Answer:_ ${q.answer}`);
+      });
+    }
+  }
+
+  return lines.join("\n");
+}
+
+export function formatDate(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  return date.toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
+}
+
+export function formatTime(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleTimeString("en-US", {
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
+export function getInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return "";
+  if (parts.length === 1) return parts[0].slice(0, 1).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
