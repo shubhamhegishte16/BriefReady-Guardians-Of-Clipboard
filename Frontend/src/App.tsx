@@ -30,7 +30,14 @@ import {
   syncBriefsToIndexedDB,
   uid,
 } from "./utils/storage";
-import { analyzeClientRequest } from "./services/api";
+import {
+  analyzeClientRequest,
+  clearBriefsOnBackend,
+  deleteBriefOnBackend,
+  duplicateBriefOnBackend,
+  fetchBriefsFromBackend,
+  saveBriefToBackend,
+} from "./services/api";
 
 const VALID_ROUTES: PageRoute[] = [
   "workspace",
@@ -101,17 +108,34 @@ function App() {
     }
   }, [settings.appearance]);
 
-  // Hydrate / sync briefs with IndexedDB on mount
+  // Hydrate / sync briefs with Backend SQLite + IndexedDB on mount
   useEffect(() => {
     let cancelled = false;
-    void loadBriefsFromIndexedDB().then((idbBriefs) => {
-      if (cancelled) return;
-      if (idbBriefs && idbBriefs.length > 0) {
-        setBriefs(idbBriefs);
-      } else {
-        void syncBriefsToIndexedDB(loadBriefs());
+    void (async () => {
+      try {
+        const remoteBriefs = await fetchBriefsFromBackend();
+        if (cancelled) return;
+        if (remoteBriefs.length > 0) {
+          setBriefs(remoteBriefs);
+          saveBriefs(remoteBriefs);
+          return;
+        }
+        // Seed backend with existing local briefs if backend is currently empty
+        const local = loadBriefs();
+        if (local.length > 0) {
+          await Promise.allSettled(local.map((b) => saveBriefToBackend(b)));
+        }
+      } catch {
+        // Backend offline: fall back to IndexedDB / localStorage
+        const idbBriefs = await loadBriefsFromIndexedDB();
+        if (cancelled) return;
+        if (idbBriefs && idbBriefs.length > 0) {
+          setBriefs(idbBriefs);
+        } else {
+          void syncBriefsToIndexedDB(loadBriefs());
+        }
       }
-    });
+    })();
     return () => {
       cancelled = true;
     };
@@ -169,6 +193,7 @@ function App() {
           saveBriefs(next);
           return next;
         });
+        void saveBriefToBackend(analyzedBrief).catch(() => {});
         setActiveBrief(analyzedBrief);
         setAnalysisMode("edit");
         setAnalysisBackRoute("workspace");
@@ -200,7 +225,13 @@ function App() {
         return next;
       });
       setActiveBrief(updated);
-      notify("Project brief saved locally.");
+      void saveBriefToBackend(updated)
+        .then(() => {
+          notify("Project brief saved.");
+        })
+        .catch(() => {
+          notify("Project brief saved locally (backend offline).", "info");
+        });
     },
     [notify]
   );
@@ -218,23 +249,34 @@ function App() {
 
   const handleDuplicateBrief = useCallback(
     (briefId: string) => {
-      setBriefs((prev) => {
-        const target = prev.find((b) => b.id === briefId);
-        if (!target) return prev;
-        const now = new Date().toISOString();
-        const copy: ProjectBrief = {
-          ...target,
-          id: uid("brief"),
-          title: `${target.title} (Copy)`,
-          status: "Draft",
-          createdAt: now,
-          updatedAt: now,
-        };
-        const next = [copy, ...prev];
-        saveBriefs(next);
-        return next;
-      });
-      notify("Brief duplicated as a new draft.");
+      void duplicateBriefOnBackend(briefId)
+        .then((copy) => {
+          setBriefs((prev) => {
+            const next = [copy, ...prev];
+            saveBriefs(next);
+            return next;
+          });
+          notify("Brief duplicated as a new draft.");
+        })
+        .catch(() => {
+          setBriefs((prev) => {
+            const target = prev.find((b) => b.id === briefId);
+            if (!target) return prev;
+            const now = new Date().toISOString();
+            const copy: ProjectBrief = {
+              ...target,
+              id: uid("brief"),
+              title: `${target.title} (Copy)`,
+              status: "Draft",
+              createdAt: now,
+              updatedAt: now,
+            };
+            const next = [copy, ...prev];
+            saveBriefs(next);
+            return next;
+          });
+          notify("Brief duplicated locally (backend offline).", "info");
+        });
     },
     [notify]
   );
@@ -246,7 +288,13 @@ function App() {
         saveBriefs(next);
         return next;
       });
-      notify("Brief deleted from local storage.", "info");
+      void deleteBriefOnBackend(briefId)
+        .then(() => {
+          notify("Brief deleted.", "info");
+        })
+        .catch(() => {
+          notify("Brief deleted locally (backend offline).", "info");
+        });
     },
     [notify]
   );
@@ -295,7 +343,8 @@ function App() {
     clearAllBriefHistory();
     setBriefs([]);
     setActiveBrief(null);
-    notify("All saved briefs cleared from local storage.", "info");
+    void clearBriefsOnBackend().catch(() => {});
+    notify("All saved briefs cleared.", "info");
   }, [notify]);
 
   return (

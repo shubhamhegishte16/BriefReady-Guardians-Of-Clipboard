@@ -97,3 +97,67 @@ class AnalyzeResponse(BaseModel):
     scope_ledger: list[ScopeLedgerItem]
     verification_summary: VerificationSummary
     model_used: str
+
+
+BriefStatus = Literal["Ready", "In Progress", "Completed", "Draft"]
+
+
+class FrontendRequirementItem(BaseModel):
+    id: str
+    title: str
+    description: str
+    classification: RequirementClassification
+    evidenceQuote: Optional[str] = None
+    explanation: Optional[str] = None
+
+
+class FrontendScopeLedgerItem(BaseModel):
+    id: str
+    item: str
+    status: ScopeStatus
+    notes: str = ""
+
+
+class FrontendDeliverableItem(BaseModel):
+    id: str
+    title: str
+    description: str
+    completed: bool = False
+    priority: Optional[PriorityLevel] = None
+    sourceType: Optional[DeliverableSourceType] = None
+
+
+class FrontendClarificationQuestion(BaseModel):
+    id: str
+    question: str
+    reason: str = ""
+    answered: bool = False
+    answer: Optional[str] = None
+    priority: Optional[PriorityLevel] = None
+
+
+class ProjectBriefRecord(BaseModel):
+    """Full ProjectBrief payload persisted for Past Briefs & Brief Analysis."""
+
+    id: str = Field(..., min_length=1)
+    title: str = Field(..., min_length=1, max_length=200)
+    subtitle: str = ""
+    domain: str = Field(..., min_length=1, max_length=80)
+    status: BriefStatus = "Draft"
+    createdAt: str
+    updatedAt: str
+    clientMessage: str = ""
+    isDraftFromBackendMissing: Optional[bool] = None
+    sourceLabel: Optional[str] = None
+    requirements: list[FrontendRequirementItem] = Field(default_factory=list)
+    scopeLedger: list[FrontendScopeLedgerItem] = Field(default_factory=list)
+    deliverables: list[FrontendDeliverableItem] = Field(default_factory=list)
+    clarificationQuestions: list[FrontendClarificationQuestion] = Field(
+        default_factory=list
+    )
+
+
+class BriefListResponse(BaseModel):
+    briefs: list[ProjectBriefRecord]
+    total: int
+

@@ -5,12 +5,14 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from app.routes.analysis import router as analysis_router
+from app.routes.briefs import router as briefs_router
+from app.services.brief_store import init_db
 
 # Load Backend/.env explicitly so running from root or Backend/ works identically
 _ENV_PATH = Path(__file__).resolve().parent.parent / ".env"
 load_dotenv(dotenv_path=_ENV_PATH)
 
-MAX_REQUEST_BYTES = 64 * 1024  # 64 KB cap for JSON analysis payloads
+MAX_REQUEST_BYTES = 512 * 1024  # 512 KB cap for JSON payloads
 
 
 def _get_allowed_origins() -> list[str]:
@@ -32,7 +34,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=_get_allowed_origins(),
     allow_credentials=False,
-    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
     allow_headers=["Content-Type", "Accept"],
 )
 
@@ -63,4 +65,6 @@ async def unhandled_exception_handler(_request: Request, _exc: Exception):
     )
 
 
+init_db()
 app.include_router(analysis_router)
+app.include_router(briefs_router)

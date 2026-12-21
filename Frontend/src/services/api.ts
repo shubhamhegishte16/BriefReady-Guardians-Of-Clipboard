@@ -169,3 +169,92 @@ export async function analyzeClientRequest(
     window.clearTimeout(timeoutId);
   }
 }
+
+export async function fetchBriefsFromBackend(): Promise<ProjectBrief[]> {
+  const response = await fetch(`${API_BASE_URL}/api/briefs`, {
+    method: "GET",
+    headers: { Accept: "application/json" },
+  });
+  const data = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new Error(
+      extractErrorMessage(data, `Failed to load briefs (${response.status}).`)
+    );
+  }
+  const list = (data as { briefs?: ProjectBrief[] })?.briefs;
+  return Array.isArray(list) ? list : [];
+}
+
+export async function saveBriefToBackend(
+  brief: ProjectBrief
+): Promise<ProjectBrief> {
+  const response = await fetch(
+    `${API_BASE_URL}/api/briefs/${encodeURIComponent(brief.id)}`,
+    {
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      body: JSON.stringify(brief),
+    }
+  );
+  const data = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new Error(
+      extractErrorMessage(data, `Failed to save brief (${response.status}).`)
+    );
+  }
+  return data as ProjectBrief;
+}
+
+export async function duplicateBriefOnBackend(
+  briefId: string
+): Promise<ProjectBrief> {
+  const response = await fetch(
+    `${API_BASE_URL}/api/briefs/${encodeURIComponent(briefId)}/duplicate`,
+    {
+      method: "POST",
+      headers: { Accept: "application/json" },
+    }
+  );
+  const data = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new Error(
+      extractErrorMessage(
+        data,
+        `Failed to duplicate brief (${response.status}).`
+      )
+    );
+  }
+  return data as ProjectBrief;
+}
+
+export async function deleteBriefOnBackend(briefId: string): Promise<void> {
+  const response = await fetch(
+    `${API_BASE_URL}/api/briefs/${encodeURIComponent(briefId)}`,
+    {
+      method: "DELETE",
+      headers: { Accept: "application/json" },
+    }
+  );
+  if (!response.ok && response.status !== 404) {
+    const data = await response.json().catch(() => null);
+    throw new Error(
+      extractErrorMessage(data, `Failed to delete brief (${response.status}).`)
+    );
+  }
+}
+
+export async function clearBriefsOnBackend(): Promise<void> {
+  const response = await fetch(`${API_BASE_URL}/api/briefs`, {
+    method: "DELETE",
+    headers: { Accept: "application/json" },
+  });
+  if (!response.ok) {
+    const data = await response.json().catch(() => null);
+    throw new Error(
+      extractErrorMessage(data, `Failed to clear briefs (${response.status}).`)
+    );
+  }
+}
