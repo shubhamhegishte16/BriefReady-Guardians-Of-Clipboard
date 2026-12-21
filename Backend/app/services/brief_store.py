@@ -11,8 +11,10 @@ _DEFAULT_DB_PATH = Path(__file__).resolve().parent.parent.parent / "data" / "bri
 
 def _get_connection(db_path: Path = _DEFAULT_DB_PATH) -> sqlite3.Connection:
     db_path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(db_path))
+    conn = sqlite3.connect(str(db_path), timeout=15.0)
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA synchronous=NORMAL")
     return conn
 
 

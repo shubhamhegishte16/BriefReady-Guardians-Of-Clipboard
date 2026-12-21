@@ -589,6 +589,12 @@ export function BriefAnalysisPage({
                             </div>
                           )
                         ))}
+
+                      {req.explanation && (
+                        <p className="text-[11.5px] leading-relaxed text-ink-muted">
+                          {req.explanation}
+                        </p>
+                      )}
                     </div>
                   ))}
                 </div>
@@ -854,15 +860,33 @@ export function BriefAnalysisPage({
                           {del.completed && <Check size={13} strokeWidth={3} />}
                         </button>
                         <div className="flex-1 min-w-0">
-                          <p
-                            className={`text-[13.5px] font-bold ${
-                              del.completed
-                                ? "line-through text-ink-muted"
-                                : "text-ink"
-                            }`}
-                          >
-                            {del.title}
-                          </p>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <p
+                              className={`text-[13.5px] font-bold ${
+                                del.completed
+                                  ? "line-through text-ink-muted"
+                                  : "text-ink"
+                              }`}
+                            >
+                              {del.title}
+                            </p>
+                            {del.priority && (
+                              <span className="inline-flex items-center rounded-md bg-brand-soft px-1.5 py-0.5 text-[10px] font-bold text-brand-accent">
+                                {del.priority}
+                              </span>
+                            )}
+                            {del.sourceType && (
+                              <span
+                                className={`inline-flex items-center rounded-md border px-1.5 py-0.5 text-[10px] font-semibold ${
+                                  del.sourceType === "Requested"
+                                    ? "border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800/50 dark:bg-emerald-950/40 dark:text-emerald-300"
+                                    : "border-line bg-surface text-ink-muted"
+                                }`}
+                              >
+                                {del.sourceType}
+                              </span>
+                            )}
+                          </div>
                           {del.description && (
                             <p className="text-xs text-ink-muted mt-0.5">
                               {del.description}

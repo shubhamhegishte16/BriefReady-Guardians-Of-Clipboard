@@ -51,6 +51,14 @@ def find_verbatim_quote(quote: Optional[str], original_message: str) -> Optional
     candidate = quote.strip().strip('"').strip("'").strip()
     if len(candidate) < 3:
         return None
+    # Prevent trivial 3-5 char single words (e.g. "app", "web") from verifying
+    # a Confirmed requirement when the original client message is multi-word.
+    if (
+        len(original_message.split()) > 2
+        and len(candidate.split()) == 1
+        and len(candidate) < 6
+    ):
+        return None
 
     # 1. Exact substring match
     pos = original_message.find(candidate)

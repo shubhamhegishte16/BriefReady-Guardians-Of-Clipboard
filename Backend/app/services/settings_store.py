@@ -41,8 +41,10 @@ def _resolve_db_path(db_path: Optional[Path] = None) -> Path:
 def _get_connection(db_path: Optional[Path] = None) -> sqlite3.Connection:
     resolved = _resolve_db_path(db_path)
     resolved.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(resolved))
+    conn = sqlite3.connect(str(resolved), timeout=15.0)
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA synchronous=NORMAL")
     return conn
 
 

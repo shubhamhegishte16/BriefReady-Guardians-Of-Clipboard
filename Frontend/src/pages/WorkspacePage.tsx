@@ -19,7 +19,6 @@ import { TopHeaderActions } from "../components/layout/TopHeaderActions";
 import { SAMPLE_REQUESTS } from "../data/seedData";
 import type {
   PageRoute,
-  ProjectDomain,
   SettingsDomain,
   UserProfile,
   WorkspaceDomain,
@@ -79,8 +78,10 @@ export function WorkspacePage({
   useEffect(() => {
     if (initialDomain) {
       setSelectedDomain(initialDomain);
+    } else {
+      setSelectedDomain(mapSettingsDomain(defaultDomain));
     }
-  }, [initialDomain]);
+  }, [initialDomain, defaultDomain]);
 
   const charCount = message.length;
 
@@ -191,12 +192,13 @@ export function WorkspacePage({
                 id="client-message-input"
                 value={message}
                 maxLength={5000}
+                disabled={isAnalyzing}
                 onChange={(e) => {
                   setMessage(e.target.value.slice(0, 5000));
                   if (error) setError("");
                 }}
                 placeholder='e.g. "Build a modern website for my clothing brand. I need it quickly and my budget is tight."'
-                className="br-input w-full min-h-[96px] resize-y rounded-2xl px-4 py-3 pb-7 text-[14.5px] leading-relaxed"
+                className="br-input w-full min-h-[96px] resize-y rounded-2xl px-4 py-3 pb-7 text-[14.5px] leading-relaxed disabled:opacity-65 disabled:cursor-not-allowed"
               />
               <span
                 className={`absolute bottom-2.5 right-4 text-xs font-semibold ${
@@ -229,12 +231,13 @@ export function WorkspacePage({
                   <button
                     key={value}
                     type="button"
+                    disabled={isAnalyzing}
                     onClick={() =>
                       setSelectedDomain((prev) =>
                         prev === value ? null : value
                       )
                     }
-                    className={`min-w-0 flex items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-[13.5px] font-semibold transition-all ${
+                    className={`min-w-0 flex items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-[13.5px] font-semibold transition-all disabled:opacity-60 disabled:cursor-not-allowed ${
                       isSelected
                         ? "border-brand-accent bg-brand-soft/80 text-brand-accent shadow-sm"
                         : "border-line bg-surface text-ink hover:border-brand-accent/40 hover:bg-surface-muted/60"
@@ -275,10 +278,11 @@ export function WorkspacePage({
                   <button
                     key={sample.id}
                     type="button"
+                    disabled={isAnalyzing}
                     onClick={() =>
                       handleSampleSelect(sample.text, sample.domain)
                     }
-                    className="group min-w-0 flex items-start gap-3 rounded-xl border border-line bg-surface px-3.5 py-3 text-left transition-all hover:border-brand-accent/45 hover:bg-brand-soft/35"
+                    className="group min-w-0 flex items-start gap-3 rounded-xl border border-line bg-surface px-3.5 py-3 text-left transition-all hover:border-brand-accent/45 hover:bg-brand-soft/35 disabled:opacity-60 disabled:cursor-not-allowed"
                   >
                     <span className="mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-brand-soft/75 text-brand-accent">
                       <Icon size={16} strokeWidth={2.1} />

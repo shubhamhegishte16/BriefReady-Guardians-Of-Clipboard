@@ -12,7 +12,6 @@ import type {
   BriefTemplate,
   PageRoute,
   ProjectBrief,
-  ProjectDomain,
   ToastMessage,
   WorkspaceDomain,
 } from "./types/briefready";
@@ -64,15 +63,6 @@ function getInitialRoute(): PageRoute {
     return raw as PageRoute;
   }
   return "workspace";
-}
-
-function mapToWorkspaceDomain(domain: ProjectDomain): WorkspaceDomain {
-  if (domain === "E-commerce Website" || domain === "Website") return "Website";
-  if (domain === "Mobile App") return "Mobile App";
-  if (domain === "Branding" || domain === "Branding & Design" || domain === "UI/UX") {
-    return "Branding";
-  }
-  return "General Software";
 }
 
 function App() {
@@ -399,6 +389,7 @@ function App() {
         saveBriefs(next);
         return next;
       });
+      setActiveBrief((prev) => (prev?.id === briefId ? null : prev));
       void deleteBriefOnBackend(briefId)
         .then(() => {
           notify("Brief deleted.", "info");
