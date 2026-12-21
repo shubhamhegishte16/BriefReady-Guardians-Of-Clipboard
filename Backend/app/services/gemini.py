@@ -8,6 +8,16 @@ from app.schemas.brief import GeminiAnalysisOutput, ProjectDomain
 from app.services.rubric import build_domain_guidance
 
 REQUIRED_MODEL = "gemini-3.5-flash-lite"
+TRANSIENT_503_BACKOFF_SECONDS: tuple[float, ...] = (1.0, 2.0)
+HIGH_DEMAND_MESSAGE = (
+    "Gemini is temporarily experiencing high demand. Please try again shortly."
+)
+
+
+def _is_transient_503(exc: errors.APIError) -> bool:
+    code = getattr(exc, "code", None)
+    status_text = (getattr(exc, "status", "") or "").upper()
+    return code == 503 or status_text == "UNAVAILABLE"
 
 
 class GeminiServiceError(Exception):
@@ -90,44 +100,57 @@ async def analyze_with_gemini(
     timeout_seconds = float(os.getenv("REQUEST_TIMEOUT_SECONDS", "45"))
     prompt = _build_prompt(client_message, project_domain)
 
-    try:
-        raw_text = await asyncio.wait_for(
-            asyncio.to_thread(_call_gemini_sync, api_key, REQUIRED_MODEL, prompt),
-            timeout=timeout_seconds,
-        )
-    except asyncio.TimeoutError as exc:
-        raise GeminiServiceError(
-            f"Gemini API request timed out after {int(timeout_seconds)} seconds. Please try again.",
-            status_code=504,
-        ) from exc
-    except errors.APIError as exc:
-        code = getattr(exc, "code", None)
-        status_text = getattr(exc, "status", "") or ""
-        msg = str(exc)
-        if code == 404 or "not found" in msg.lower():
+    max_attempts = 1 + len(TRANSIENT_503_BACKOFF_SECONDS)
+    raw_text = ""
+
+    for attempt in range(max_attempts):
+        try:
+            raw_text = await asyncio.wait_for(
+                asyncio.to_thread(_call_gemini_sync, api_key, REQUIRED_MODEL, prompt),
+                timeout=timeout_seconds,
+            )
+            break
+        except asyncio.TimeoutError as exc:
             raise GeminiServiceError(
-                f"Requested Gemini model '{REQUIRED_MODEL}' is unavailable for this API key/endpoint.",
+                f"Gemini API request timed out after {int(timeout_seconds)} seconds. Please try again.",
+                status_code=504,
+            ) from exc
+        except errors.APIError as exc:
+            code = getattr(exc, "code", None)
+            status_text = getattr(exc, "status", "") or ""
+            msg = str(exc)
+            if _is_transient_503(exc):
+                if attempt < len(TRANSIENT_503_BACKOFF_SECONDS):
+                    await asyncio.sleep(TRANSIENT_503_BACKOFF_SECONDS[attempt])
+                    continue
+                raise GeminiServiceError(
+                    HIGH_DEMAND_MESSAGE,
+                    status_code=503,
+                ) from exc
+            if code == 404 or "not found" in msg.lower():
+                raise GeminiServiceError(
+                    f"Requested Gemini model '{REQUIRED_MODEL}' is unavailable for this API key/endpoint.",
+                    status_code=502,
+                ) from exc
+            if code == 429 or "RESOURCE_EXHAUSTED" in status_text:
+                raise GeminiServiceError(
+                    "Gemini API rate limit or quota exceeded. Please wait and try again.",
+                    status_code=503,
+                ) from exc
+            if code in (401, 403):
+                raise GeminiServiceError(
+                    "Gemini API authentication or permission failed. Verify backend GEMINI_API_KEY.",
+                    status_code=502,
+                ) from exc
+            raise GeminiServiceError(
+                f"Gemini API request failed (status {code or 'unknown'}).",
                 status_code=502,
             ) from exc
-        if code == 429 or "RESOURCE_EXHAUSTED" in status_text:
+        except Exception as exc:
             raise GeminiServiceError(
-                "Gemini API rate limit or quota exceeded. Please wait and try again.",
-                status_code=503,
-            ) from exc
-        if code in (401, 403):
-            raise GeminiServiceError(
-                "Gemini API authentication or permission failed. Verify backend GEMINI_API_KEY.",
+                "Unexpected error while communicating with Gemini API.",
                 status_code=502,
             ) from exc
-        raise GeminiServiceError(
-            f"Gemini API request failed (status {code or 'unknown'}).",
-            status_code=502,
-        ) from exc
-    except Exception as exc:
-        raise GeminiServiceError(
-            "Unexpected error while communicating with Gemini API.",
-            status_code=502,
-        ) from exc
 
     if not raw_text.strip():
         raise GeminiServiceError(

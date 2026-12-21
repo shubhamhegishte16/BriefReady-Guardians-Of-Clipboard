@@ -103,12 +103,23 @@ export function saveBriefs(briefs: ProjectBrief[]): void {
   void syncBriefsToIndexedDB(briefs);
 }
 
+export function dedupeTemplatesById(templates: BriefTemplate[]): BriefTemplate[] {
+  const seen = new Set<string>();
+  const unique: BriefTemplate[] = [];
+  for (const tpl of templates) {
+    if (!tpl || !tpl.id || seen.has(tpl.id)) continue;
+    seen.add(tpl.id);
+    unique.push(tpl);
+  }
+  return unique;
+}
+
 export function loadCustomTemplates(): BriefTemplate[] {
   try {
     const raw = localStorage.getItem(KEYS.templates);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    return Array.isArray(parsed) ? dedupeTemplatesById(parsed) : [];
   } catch {
     return [];
   }
@@ -116,9 +127,18 @@ export function loadCustomTemplates(): BriefTemplate[] {
 
 export function saveCustomTemplates(templates: BriefTemplate[]): void {
   try {
-    localStorage.setItem(KEYS.templates, JSON.stringify(templates));
+    const unique = dedupeTemplatesById(templates);
+    localStorage.setItem(KEYS.templates, JSON.stringify(unique));
   } catch {
     // Ignore quota errors gracefully
+  }
+}
+
+export function hasStoredLocalSettings(): boolean {
+  try {
+    return localStorage.getItem(KEYS.settings) !== null;
+  } catch {
+    return false;
   }
 }
 
@@ -179,8 +199,11 @@ export function formatStorageSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
-export function getAllTemplates(custom: BriefTemplate[]): BriefTemplate[] {
-  return [...DEFAULT_TEMPLATES, ...custom];
+export function getAllTemplates(
+  custom: BriefTemplate[],
+  builtIn: BriefTemplate[] = DEFAULT_TEMPLATES
+): BriefTemplate[] {
+  return dedupeTemplatesById([...builtIn, ...custom]);
 }
 
 export function uid(prefix = "id"): string {

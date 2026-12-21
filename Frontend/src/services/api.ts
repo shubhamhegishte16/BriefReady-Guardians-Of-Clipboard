@@ -1,7 +1,12 @@
 import type {
+  AppInfo,
+  AppSettings,
+  BriefTemplate,
   ProjectBrief,
   RequirementClassification,
   ScopeStatus,
+  StorageStats,
+  TemplateCategory,
   WorkspaceDomain,
 } from "../types/briefready";
 import { uid } from "../utils/storage";
@@ -99,10 +104,11 @@ export async function analyzeClientRequest(
     const data = await response.json().catch(() => null);
 
     if (!response.ok) {
-      const msg = extractErrorMessage(
-        data,
-        `Analysis failed with status ${response.status}.`
-      );
+      const fallback =
+        response.status === 503
+          ? "Gemini is temporarily experiencing high demand. Please try again shortly."
+          : `Analysis failed with status ${response.status}.`;
+      const msg = extractErrorMessage(data, fallback);
       throw new Error(msg);
     }
 
@@ -257,4 +263,209 @@ export async function clearBriefsOnBackend(): Promise<void> {
       extractErrorMessage(data, `Failed to clear briefs (${response.status}).`)
     );
   }
+}
+
+export interface FetchTemplatesParams {
+  q?: string;
+  category?: TemplateCategory;
+}
+
+export type CreateTemplatePayload = Omit<
+  BriefTemplate,
+  "id" | "isCustom" | "createdAt" | "updatedAt"
+> & {
+  id?: string;
+};
+
+export type UpdateTemplatePayload = Partial<
+  Omit<BriefTemplate, "id" | "isCustom" | "createdAt" | "updatedAt">
+>;
+
+export async function fetchTemplatesFromBackend(
+  params?: FetchTemplatesParams
+): Promise<BriefTemplate[]> {
+  const searchParams = new URLSearchParams();
+  if (params?.q && params.q.trim()) {
+    searchParams.set("q", params.q.trim());
+  }
+  if (params?.category && params.category !== "All Templates") {
+    searchParams.set("category", params.category);
+  }
+  const query = searchParams.toString();
+  const url = `${API_BASE_URL}/api/templates${query ? `?${query}` : ""}`;
+
+  const response = await fetch(url, {
+    method: "GET",
+    headers: { Accept: "application/json" },
+  });
+  const data = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new Error(
+      extractErrorMessage(data, `Failed to load templates (${response.status}).`)
+    );
+  }
+  const list = (data as { templates?: BriefTemplate[] })?.templates;
+  return Array.isArray(list) ? list : [];
+}
+
+export async function createTemplateOnBackend(
+  payload: CreateTemplatePayload
+): Promise<BriefTemplate> {
+  const response = await fetch(`${API_BASE_URL}/api/templates`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "application/json",
+    },
+    body: JSON.stringify(payload),
+  });
+  const data = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new Error(
+      extractErrorMessage(
+        data,
+        `Failed to create template (${response.status}).`
+      )
+    );
+  }
+  return data as BriefTemplate;
+}
+
+export async function updateTemplateOnBackend(
+  templateId: string,
+  payload: UpdateTemplatePayload
+): Promise<BriefTemplate> {
+  const response = await fetch(
+    `${API_BASE_URL}/api/templates/${encodeURIComponent(templateId)}`,
+    {
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      body: JSON.stringify(payload),
+    }
+  );
+  const data = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new Error(
+      extractErrorMessage(
+        data,
+        `Failed to update template (${response.status}).`
+      )
+    );
+  }
+  return data as BriefTemplate;
+}
+
+export async function deleteTemplateOnBackend(
+  templateId: string
+): Promise<void> {
+  const response = await fetch(
+    `${API_BASE_URL}/api/templates/${encodeURIComponent(templateId)}`,
+    {
+      method: "DELETE",
+      headers: { Accept: "application/json" },
+    }
+  );
+  if (!response.ok && response.status !== 404) {
+    const data = await response.json().catch(() => null);
+    throw new Error(
+      extractErrorMessage(
+        data,
+        `Failed to delete template (${response.status}).`
+      )
+    );
+  }
+}
+
+export type SettingsUpdatePayload = Partial<
+  Omit<AppSettings, "profile" | "updatedAt">
+> & {
+  profile?: Partial<AppSettings["profile"]>;
+};
+
+export async function fetchSettingsFromBackend(): Promise<AppSettings> {
+  const response = await fetch(`${API_BASE_URL}/api/settings`, {
+    method: "GET",
+    headers: { Accept: "application/json" },
+  });
+  const data = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new Error(
+      extractErrorMessage(data, `Failed to load settings (${response.status}).`)
+    );
+  }
+  return data as AppSettings;
+}
+
+export async function saveSettingsToBackend(
+  payload: SettingsUpdatePayload
+): Promise<AppSettings> {
+  const response = await fetch(`${API_BASE_URL}/api/settings`, {
+    method: "PUT",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "application/json",
+    },
+    body: JSON.stringify(payload),
+  });
+  const data = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new Error(
+      extractErrorMessage(data, `Failed to save settings (${response.status}).`)
+    );
+  }
+  return data as AppSettings;
+}
+
+export async function resetSettingsOnBackend(): Promise<AppSettings> {
+  const response = await fetch(`${API_BASE_URL}/api/settings/reset`, {
+    method: "POST",
+    headers: { Accept: "application/json" },
+  });
+  const data = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new Error(
+      extractErrorMessage(
+        data,
+        `Failed to reset settings (${response.status}).`
+      )
+    );
+  }
+  return data as AppSettings;
+}
+
+export async function fetchStorageStatsFromBackend(): Promise<StorageStats> {
+  const response = await fetch(`${API_BASE_URL}/api/settings/storage`, {
+    method: "GET",
+    headers: { Accept: "application/json" },
+  });
+  const data = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new Error(
+      extractErrorMessage(
+        data,
+        `Failed to load storage stats (${response.status}).`
+      )
+    );
+  }
+  return data as StorageStats;
+}
+
+export async function fetchAppInfoFromBackend(): Promise<AppInfo> {
+  const response = await fetch(`${API_BASE_URL}/api/settings/info`, {
+    method: "GET",
+    headers: { Accept: "application/json" },
+  });
+  const data = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new Error(
+      extractErrorMessage(
+        data,
+        `Failed to load application info (${response.status}).`
+      )
+    );
+  }
+  return data as AppInfo;
 }

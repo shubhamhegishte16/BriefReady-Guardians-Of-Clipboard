@@ -11,6 +11,7 @@ import {
   Palette,
   PenTool,
   Pencil,
+  RotateCcw,
   Shield,
   SlidersHorizontal,
   Smartphone,
@@ -18,16 +19,22 @@ import {
   Trash2,
   User,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { DecorativeShapes } from "../components/layout/DecorativeShapes";
 import { TopHeaderActions } from "../components/layout/TopHeaderActions";
 import { Modal } from "../components/ui/Modal";
 import { ToggleSwitch } from "../components/ui/ToggleSwitch";
+import {
+  fetchAppInfoFromBackend,
+  fetchStorageStatsFromBackend,
+} from "../services/api";
 import type {
+  AppInfo,
   AppSettings,
   DetailLevel,
   PageRoute,
   SettingsDomain,
+  StorageStats,
 } from "../types/briefready";
 import {
   formatStorageSize,
@@ -40,9 +47,10 @@ interface SettingsPageProps {
   briefsCount: number;
   onNavigate: (route: PageRoute) => void;
   onOpenMobileMenu: () => void;
-  onSaveSettings: (next: AppSettings) => void;
+  onSaveSettings: (next: AppSettings) => Promise<boolean> | boolean;
+  onResetSettings: () => Promise<void> | void;
   onPreviewAppearance: (mode: "light" | "dark") => void;
-  onClearHistory: () => void;
+  onClearHistory: () => Promise<void> | void;
 }
 
 const SETTINGS_DOMAINS: { value: SettingsDomain; icon: typeof Globe }[] = [
@@ -60,11 +68,14 @@ export function SettingsPage({
   onNavigate,
   onOpenMobileMenu,
   onSaveSettings,
+  onResetSettings,
   onPreviewAppearance,
   onClearHistory,
 }: SettingsPageProps) {
   const [draft, setDraft] = useState<AppSettings>(settings);
   const [isDirty, setIsDirty] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [isResetting, setIsResetting] = useState(false);
 
   const [editProfileOpen, setEditProfileOpen] = useState(false);
   const [nameInput, setNameInput] = useState(settings.profile.displayName);
@@ -73,17 +84,65 @@ export function SettingsPage({
   const [clearModalOpen, setClearModalOpen] = useState(false);
   const [infoModal, setInfoModal] = useState<"privacy" | "app" | null>(null);
 
+  const [storageStats, setStorageStats] = useState<StorageStats | null>(null);
+  const [appInfo, setAppInfo] = useState<AppInfo | null>(null);
+
+  const savedAppearanceRef = useRef<"light" | "dark">(settings.appearance);
+
   useEffect(() => {
     setDraft(settings);
     setNameInput(settings.profile.displayName);
     setEmailInput(settings.profile.email);
     setIsDirty(false);
+    savedAppearanceRef.current = settings.appearance;
   }, [settings]);
 
-  const storageBytes = getBriefReadyStorageBytes();
+  // Restore saved theme if user previews an appearance and navigates away without saving
+  useEffect(() => {
+    return () => {
+      onPreviewAppearance(savedAppearanceRef.current);
+    };
+  }, [onPreviewAppearance]);
+
+  const refreshStorageStats = useCallback(async () => {
+    try {
+      const stats = await fetchStorageStatsFromBackend();
+      setStorageStats(stats);
+    } catch {
+      setStorageStats(null);
+    }
+  }, []);
+
+  const refreshAppInfo = useCallback(async () => {
+    try {
+      const info = await fetchAppInfoFromBackend();
+      setAppInfo(info);
+    } catch {
+      setAppInfo(null);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshStorageStats();
+  }, [refreshStorageStats, briefsCount]);
+
+  useEffect(() => {
+    void refreshAppInfo();
+  }, [refreshAppInfo]);
+
+  const localStorageBytes = getBriefReadyStorageBytes();
+  const displayedBytes = storageStats
+    ? storageStats.databaseBytes
+    : localStorageBytes;
+  const displayedBriefsCount = storageStats
+    ? storageStats.briefsCount
+    : briefsCount;
   const storagePct = Math.min(
     100,
-    Math.max(storageBytes > 0 ? 4 : 0, (storageBytes / STORAGE_QUOTA_BYTES) * 100)
+    Math.max(
+      displayedBytes > 0 ? 4 : 0,
+      (displayedBytes / STORAGE_QUOTA_BYTES) * 100
+    )
   );
 
   const initials = getInitials(draft.profile.displayName);
@@ -111,9 +170,36 @@ export function SettingsPage({
     setEditProfileOpen(false);
   }
 
-  function handleSaveAll() {
-    onSaveSettings(draft);
-    setIsDirty(false);
+  async function handleSaveAll() {
+    if (isSaving || isResetting) return;
+    setIsSaving(true);
+    try {
+      const saved = await onSaveSettings(draft);
+      if (saved) {
+        savedAppearanceRef.current = draft.appearance;
+        setIsDirty(false);
+        void refreshStorageStats();
+      }
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function handleResetAll() {
+    if (isSaving || isResetting) return;
+    setIsResetting(true);
+    try {
+      await onResetSettings();
+      void refreshStorageStats();
+    } finally {
+      setIsResetting(false);
+    }
+  }
+
+  async function handleConfirmClearHistory() {
+    await onClearHistory();
+    setClearModalOpen(false);
+    void refreshStorageStats();
   }
 
   return (
@@ -415,7 +501,8 @@ export function SettingsPage({
                   Data and Saved Briefs
                 </h2>
                 <p className="text-[13px] text-ink-muted">
-                  Manage your saved briefs and data ({briefsCount} saved)
+                  Manage your saved briefs and data ({displayedBriefsCount}{" "}
+                  saved)
                 </p>
               </div>
             </div>
@@ -423,11 +510,15 @@ export function SettingsPage({
             <div className="grid grid-cols-1 sm:grid-cols-[1.25fr_auto_1fr] gap-4 items-center">
               <div>
                 <p className="text-[12.5px] font-medium text-ink-muted">
-                  Storage Used (Local Browser)
+                  {storageStats
+                    ? `Storage Used (${storageStats.storageEngine} Database)`
+                    : "Storage Used (Local Browser)"}
                 </p>
                 <p className="mt-0.5 text-[15px] font-bold text-ink">
-                  {formatStorageSize(storageBytes)}{" "}
-                  <span className="font-normal text-ink-muted">/ 5.0 MB</span>
+                  {formatStorageSize(displayedBytes)}{" "}
+                  {!storageStats && (
+                    <span className="font-normal text-ink-muted">/ 5.0 MB</span>
+                  )}
                 </p>
                 <div className="mt-2.5 h-2 w-full rounded-full bg-brand-soft overflow-hidden">
                   <div
@@ -435,6 +526,13 @@ export function SettingsPage({
                     style={{ width: `${storagePct}%` }}
                   />
                 </div>
+                {storageStats && (
+                  <p className="mt-2 text-[11.5px] text-ink-muted">
+                    {storageStats.briefsCount} briefs ·{" "}
+                    {storageStats.customTemplatesCount} custom templates ·{" "}
+                    {storageStats.builtInTemplatesCount} built-in
+                  </p>
+                )}
               </div>
 
               <div className="hidden sm:block h-12 w-px bg-line" />
@@ -490,7 +588,10 @@ export function SettingsPage({
 
               <button
                 type="button"
-                onClick={() => setInfoModal("app")}
+                onClick={() => {
+                  setInfoModal("app");
+                  void refreshAppInfo();
+                }}
                 className="w-full flex items-center justify-between py-3 text-left group hover:text-brand-accent transition-colors"
               >
                 <span className="flex items-center gap-3 text-[14.5px] font-semibold text-ink group-hover:text-brand-accent">
@@ -512,11 +613,21 @@ export function SettingsPage({
           )}
           <button
             type="button"
-            onClick={handleSaveAll}
-            className="br-btn-primary inline-flex items-center justify-center gap-2 rounded-xl px-6 py-3 text-[15px] font-bold"
+            disabled={isSaving || isResetting}
+            onClick={() => void handleResetAll()}
+            className="br-btn-outline inline-flex items-center justify-center gap-2 rounded-xl px-5 py-3 text-[14.5px] font-semibold disabled:opacity-65 disabled:cursor-not-allowed"
+          >
+            <RotateCcw size={16} strokeWidth={2.2} />
+            <span>{isResetting ? "Resetting..." : "Reset Defaults"}</span>
+          </button>
+          <button
+            type="button"
+            disabled={isSaving || isResetting}
+            onClick={() => void handleSaveAll()}
+            className="br-btn-primary inline-flex items-center justify-center gap-2 rounded-xl px-6 py-3 text-[15px] font-bold disabled:opacity-65 disabled:cursor-not-allowed"
           >
             <Check size={18} strokeWidth={2.5} />
-            <span>Save Changes</span>
+            <span>{isSaving ? "Saving..." : "Save Changes"}</span>
           </button>
         </div>
       </div>
@@ -526,7 +637,7 @@ export function SettingsPage({
         open={editProfileOpen}
         onClose={() => setEditProfileOpen(false)}
         title="Edit Profile Information"
-        subtitle="Stored locally in your browser. Changes take effect once you save."
+        subtitle="Saved to your local BriefReady backend once you click Save Changes."
         maxWidthClass="max-w-md"
         footer={
           <>
@@ -593,10 +704,7 @@ export function SettingsPage({
             </button>
             <button
               type="button"
-              onClick={() => {
-                onClearHistory();
-                setClearModalOpen(false);
-              }}
+              onClick={() => void handleConfirmClearHistory()}
               className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white px-4 py-2 text-sm font-bold transition-colors"
             >
               <Trash2 size={14} />
@@ -606,10 +714,12 @@ export function SettingsPage({
         }
       >
         <p className="text-sm text-ink-secondary">
-          You currently have <strong className="text-ink">{briefsCount}</strong>{" "}
-          saved {briefsCount === 1 ? "brief" : "briefs"}. Clearing history will
-          permanently delete them from local storage. Your custom templates and
-          settings will remain intact.
+          You currently have{" "}
+          <strong className="text-ink">{displayedBriefsCount}</strong> saved{" "}
+          {displayedBriefsCount === 1 ? "brief" : "briefs"}. Clearing history
+          will permanently delete them from{" "}
+          {storageStats ? "the database and local browser storage" : "local storage"}.
+          Your custom templates and settings will remain intact.
         </p>
       </Modal>
 
@@ -636,15 +746,27 @@ export function SettingsPage({
         {infoModal === "privacy" ? (
           <div className="space-y-3 text-sm text-ink-secondary leading-relaxed">
             <p>
-              All data you create in this BriefReady frontend—including client
-              messages, saved briefs, custom templates, profile info, and
-              preferences—is stored exclusively inside your browser’s{" "}
-              <strong className="text-ink">localStorage</strong>.
+              Saved briefs, custom templates, profile details, and preferences
+              are stored locally in the FastAPI backend’s{" "}
+              <strong className="text-ink">SQLite database</strong>{" "}
+              (<code className="text-xs">briefready.db</code>). Browser{" "}
+              <strong className="text-ink">localStorage</strong> and{" "}
+              <strong className="text-ink">IndexedDB</strong> are maintained as
+              an offline cache and fallback when the backend is unavailable.
             </p>
             <p>
-              No data is sent to external servers or AI APIs in this build. When
-              the FastAPI + Gemini backend is connected later, API keys will
-              remain strictly server-side.
+              When you run AI analysis in the Workspace, your client message and
+              selected domain are sent to the FastAPI backend and processed via
+              the configured Gemini model (
+              <code className="text-xs">
+                {appInfo?.geminiModel ?? "gemini-3.5-flash-lite"}
+              </code>
+              ) with server-side source-quote verification.
+            </p>
+            <p>
+              This workspace uses a zero-login, single-user architecture. Your
+              Gemini API key remains strictly server-side in backend environment
+              variables and is never exposed to the browser.
             </p>
           </div>
         ) : (
@@ -655,19 +777,41 @@ export function SettingsPage({
             </div>
             <div className="flex justify-between py-2 border-b border-line">
               <span className="font-medium">Version</span>
-              <span className="font-semibold text-ink">1.0.0 (Frontend)</span>
+              <span className="font-semibold text-ink">
+                {appInfo ? `${appInfo.version} (Frontend · Backend)` : "1.0.0 (Frontend)"}
+              </span>
             </div>
             <div className="flex justify-between py-2 border-b border-line">
-              <span className="font-medium">Stack</span>
+              <span className="font-medium">Storage</span>
               <span className="font-semibold text-ink">
-                React 19 · TypeScript · Tailwind CSS
+                {appInfo
+                  ? `${appInfo.storageEngine} + Local Cache`
+                  : "localStorage (offline fallback)"}
               </span>
             </div>
-            <div className="flex justify-between py-2">
-              <span className="font-medium">AI Backend</span>
-              <span className="rounded-full bg-amber-50 dark:bg-amber-950/60 px-2.5 py-0.5 text-xs font-semibold text-amber-700 dark:text-amber-300">
-                Not connected
+            <div className="flex justify-between py-2 border-b border-line">
+              <span className="font-medium">AI Model</span>
+              <span className="font-semibold text-ink">
+                {appInfo?.geminiModel ?? "gemini-3.5-flash-lite"}
               </span>
+            </div>
+            <div className="flex justify-between items-center py-2">
+              <span className="font-medium">AI Backend</span>
+              {appInfo ? (
+                appInfo.geminiConfigured ? (
+                  <span className="rounded-full bg-emerald-50 dark:bg-emerald-950/60 px-2.5 py-0.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+                    Connected · Gemini configured
+                  </span>
+                ) : (
+                  <span className="rounded-full bg-amber-50 dark:bg-amber-950/60 px-2.5 py-0.5 text-xs font-semibold text-amber-700 dark:text-amber-300">
+                    Connected · Gemini key missing
+                  </span>
+                )
+              ) : (
+                <span className="rounded-full bg-amber-50 dark:bg-amber-950/60 px-2.5 py-0.5 text-xs font-semibold text-amber-700 dark:text-amber-300">
+                  Offline (local fallback)
+                </span>
+              )}
             </div>
           </div>
         )}

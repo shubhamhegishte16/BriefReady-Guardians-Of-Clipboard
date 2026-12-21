@@ -16,10 +16,13 @@ import type {
   ToastMessage,
   WorkspaceDomain,
 } from "./types/briefready";
+import { DEFAULT_SETTINGS, DEFAULT_TEMPLATES } from "./data/seedData";
 import {
   clearAllBriefHistory,
   createBriefFromTemplate,
+  dedupeTemplatesById,
   getAllTemplates,
+  hasStoredLocalSettings,
   loadBriefs,
   loadBriefsFromIndexedDB,
   loadCustomTemplates,
@@ -33,10 +36,17 @@ import {
 import {
   analyzeClientRequest,
   clearBriefsOnBackend,
+  createTemplateOnBackend,
   deleteBriefOnBackend,
+  deleteTemplateOnBackend,
   duplicateBriefOnBackend,
   fetchBriefsFromBackend,
+  fetchSettingsFromBackend,
+  fetchTemplatesFromBackend,
+  resetSettingsOnBackend,
   saveBriefToBackend,
+  saveSettingsToBackend,
+  updateTemplateOnBackend,
 } from "./services/api";
 
 const VALID_ROUTES: PageRoute[] = [
@@ -70,6 +80,8 @@ function App() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const [briefs, setBriefs] = useState<ProjectBrief[]>(() => loadBriefs());
+  const [builtInTemplates, setBuiltInTemplates] =
+    useState<BriefTemplate[]>(DEFAULT_TEMPLATES);
   const [customTemplates, setCustomTemplates] = useState<BriefTemplate[]>(() =>
     loadCustomTemplates()
   );
@@ -92,8 +104,8 @@ function App() {
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
   const allTemplates = useMemo(
-    () => getAllTemplates(customTemplates),
-    [customTemplates]
+    () => getAllTemplates(customTemplates, builtInTemplates),
+    [customTemplates, builtInTemplates]
   );
 
   // Apply light/dark theme attribute to root
@@ -134,6 +146,105 @@ function App() {
         } else {
           void syncBriefsToIndexedDB(loadBriefs());
         }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Hydrate / sync templates with Backend SQLite (fallback to defaults + localStorage)
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const remoteTemplates = await fetchTemplatesFromBackend();
+        if (cancelled) return;
+
+        const remoteBuiltIns = dedupeTemplatesById(
+          remoteTemplates.filter((t) => !t.isCustom)
+        );
+        const remoteCustom = dedupeTemplatesById(
+          remoteTemplates.filter((t) => Boolean(t.isCustom))
+        );
+        const effectiveBuiltIns =
+          remoteBuiltIns.length > 0 ? remoteBuiltIns : DEFAULT_TEMPLATES;
+        const builtInIds = new Set(effectiveBuiltIns.map((t) => t.id));
+        const remoteCustomIds = new Set(remoteCustom.map((t) => t.id));
+
+        if (remoteBuiltIns.length > 0) {
+          setBuiltInTemplates(remoteBuiltIns);
+        }
+
+        const localCustom = loadCustomTemplates();
+        const localOnlyCustom = localCustom.filter(
+          (t) => !remoteCustomIds.has(t.id) && !builtInIds.has(t.id)
+        );
+
+        let mergedCustom = remoteCustom;
+        if (localOnlyCustom.length > 0) {
+          const syncResults = await Promise.allSettled(
+            localOnlyCustom.map((tpl) => {
+              const {
+                isCustom: _isCustom,
+                createdAt: _createdAt,
+                updatedAt: _updatedAt,
+                ...payload
+              } = tpl;
+              return createTemplateOnBackend(payload);
+            })
+          );
+          if (cancelled) return;
+
+          const syncedOrLocal = localOnlyCustom.map((tpl, idx) => {
+            const result = syncResults[idx];
+            return result.status === "fulfilled" ? result.value : tpl;
+          });
+          mergedCustom = dedupeTemplatesById([
+            ...syncedOrLocal,
+            ...remoteCustom,
+          ]);
+        }
+
+        setCustomTemplates(mergedCustom);
+        saveCustomTemplates(mergedCustom);
+      } catch {
+        // Backend offline: keep built-in defaults + localStorage custom templates
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Hydrate / sync settings with Backend SQLite (fallback to localStorage)
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const remote = await fetchSettingsFromBackend();
+        if (cancelled) return;
+        if (remote.updatedAt) {
+          setSettings(remote);
+          saveSettings(remote);
+          return;
+        }
+        // Backend has no saved record yet: seed it if localStorage already has user preferences
+        if (hasStoredLocalSettings()) {
+          const local = loadSettings();
+          const { updatedAt: _updatedAt, ...payload } = local;
+          try {
+            const seeded = await saveSettingsToBackend(payload);
+            if (!cancelled) {
+              setSettings(seeded);
+              saveSettings(seeded);
+            }
+          } catch {
+            // Keep local settings intact if seeding fails
+          }
+        }
+      } catch {
+        // Backend offline: keep localStorage / default settings
       }
     })();
     return () => {
@@ -313,38 +424,201 @@ function App() {
   );
 
   const handleCreateTemplate = useCallback(
-    (template: BriefTemplate) => {
-      setCustomTemplates((prev) => {
-        const next = [template, ...prev];
-        saveCustomTemplates(next);
-        return next;
-      });
-      notify(`Custom template "${template.title}" saved.`);
+    async (template: BriefTemplate): Promise<void> => {
+      const {
+        isCustom: _isCustom,
+        createdAt: _createdAt,
+        updatedAt: _updatedAt,
+        ...payload
+      } = template;
+
+      try {
+        const created = await createTemplateOnBackend(payload);
+        setCustomTemplates((prev) => {
+          const next = dedupeTemplatesById([created, ...prev]);
+          saveCustomTemplates(next);
+          return next;
+        });
+        notify(`Custom template "${created.title}" saved.`);
+      } catch {
+        setCustomTemplates((prev) => {
+          const next = dedupeTemplatesById([template, ...prev]);
+          saveCustomTemplates(next);
+          return next;
+        });
+        notify(
+          `Custom template "${template.title}" saved locally (backend offline).`,
+          "info"
+        );
+      }
     },
     [notify]
+  );
+
+  const handleUpdateTemplate = useCallback(
+    async (template: BriefTemplate): Promise<boolean> => {
+      if (!template.isCustom) {
+        notify("Built-in templates are read-only and cannot be modified.", "warning");
+        return false;
+      }
+
+      const {
+        id,
+        isCustom: _isCustom,
+        createdAt: _createdAt,
+        updatedAt: _updatedAt,
+        ...payload
+      } = template;
+
+      try {
+        const updated = await updateTemplateOnBackend(id, payload);
+        setCustomTemplates((prev) => {
+          const next = dedupeTemplatesById(
+            prev.map((item) => (item.id === id ? updated : item))
+          );
+          saveCustomTemplates(next);
+          return next;
+        });
+        notify(`Custom template "${updated.title}" updated.`);
+        return true;
+      } catch (err) {
+        if (err instanceof TypeError) {
+          setCustomTemplates((prev) => {
+            const next = dedupeTemplatesById(
+              prev.map((item) => (item.id === id ? template : item))
+            );
+            saveCustomTemplates(next);
+            return next;
+          });
+          notify(
+            `Custom template "${template.title}" updated locally (backend offline).`,
+            "info"
+          );
+          return true;
+        }
+        const message =
+          err instanceof Error
+            ? err.message
+            : "Failed to update custom template.";
+        notify(message, "warning");
+        return false;
+      }
+    },
+    [notify]
+  );
+
+  const handleDeleteTemplate = useCallback(
+    async (templateId: string): Promise<boolean> => {
+      const target = allTemplates.find((item) => item.id === templateId);
+      if (!target || !target.isCustom) {
+        notify("Built-in templates are read-only and cannot be deleted.", "warning");
+        return false;
+      }
+
+      try {
+        await deleteTemplateOnBackend(templateId);
+        setCustomTemplates((prev) => {
+          const next = prev.filter((item) => item.id !== templateId);
+          saveCustomTemplates(next);
+          return next;
+        });
+        notify(`Custom template "${target.title}" deleted.`, "info");
+        return true;
+      } catch (err) {
+        if (err instanceof TypeError) {
+          setCustomTemplates((prev) => {
+            const next = prev.filter((item) => item.id !== templateId);
+            saveCustomTemplates(next);
+            return next;
+          });
+          notify(
+            `Custom template "${target.title}" deleted locally (backend offline).`,
+            "info"
+          );
+          return true;
+        }
+        const message =
+          err instanceof Error
+            ? err.message
+            : "Failed to delete custom template.";
+        notify(message, "warning");
+        return false;
+      }
+    },
+    [allTemplates, notify]
   );
 
   // Screen 05 actions
-  const handleSaveSettings = useCallback(
-    (next: AppSettings) => {
-      setSettings(next);
-      saveSettings(next);
-      document.documentElement.setAttribute("data-theme", next.appearance);
-      notify("Settings saved successfully.");
-    },
-    [notify]
-  );
-
-  const handlePreviewAppearance = useCallback((mode: "light" | "dark") => {
+  const applyThemeAttribute = useCallback((mode: "light" | "dark") => {
     document.documentElement.setAttribute("data-theme", mode);
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute("content", mode === "dark" ? "#111322" : "#fbf8f2");
+    }
   }, []);
 
-  const handleClearHistory = useCallback(() => {
+  const handleSaveSettings = useCallback(
+    async (next: AppSettings): Promise<boolean> => {
+      const { updatedAt: _updatedAt, ...payload } = next;
+      try {
+        const saved = await saveSettingsToBackend(payload);
+        setSettings(saved);
+        saveSettings(saved);
+        applyThemeAttribute(saved.appearance);
+        notify("Settings saved successfully.");
+        return true;
+      } catch (err) {
+        if (err instanceof TypeError) {
+          // Backend unreachable: fall back to localStorage persistence
+          setSettings(next);
+          saveSettings(next);
+          applyThemeAttribute(next.appearance);
+          notify("Settings saved locally (backend offline).", "info");
+          return true;
+        }
+        const message =
+          err instanceof Error
+            ? err.message
+            : "Failed to save settings. Please check your inputs.";
+        notify(message, "warning");
+        return false;
+      }
+    },
+    [applyThemeAttribute, notify]
+  );
+
+  const handleResetSettings = useCallback(async (): Promise<void> => {
+    try {
+      const reset = await resetSettingsOnBackend();
+      setSettings(reset);
+      saveSettings(reset);
+      applyThemeAttribute(reset.appearance);
+      notify("Settings reset to defaults.");
+    } catch {
+      setSettings(DEFAULT_SETTINGS);
+      saveSettings(DEFAULT_SETTINGS);
+      applyThemeAttribute(DEFAULT_SETTINGS.appearance);
+      notify("Settings reset to defaults locally (backend offline).", "info");
+    }
+  }, [applyThemeAttribute, notify]);
+
+  const handlePreviewAppearance = useCallback(
+    (mode: "light" | "dark") => {
+      applyThemeAttribute(mode);
+    },
+    [applyThemeAttribute]
+  );
+
+  const handleClearHistory = useCallback(async (): Promise<void> => {
     clearAllBriefHistory();
     setBriefs([]);
     setActiveBrief(null);
-    void clearBriefsOnBackend().catch(() => {});
-    notify("All saved briefs cleared.", "info");
+    try {
+      await clearBriefsOnBackend();
+      notify("All saved briefs cleared.", "info");
+    } catch {
+      notify("Saved briefs cleared locally (backend offline).", "info");
+    }
   }, [notify]);
 
   return (
@@ -416,6 +690,8 @@ function App() {
             onOpenMobileMenu={() => setMobileMenuOpen(true)}
             onUseTemplate={handleUseTemplate}
             onCreateTemplate={handleCreateTemplate}
+            onUpdateTemplate={handleUpdateTemplate}
+            onDeleteTemplate={handleDeleteTemplate}
           />
         )}
 
@@ -426,6 +702,7 @@ function App() {
             onNavigate={navigate}
             onOpenMobileMenu={() => setMobileMenuOpen(true)}
             onSaveSettings={handleSaveSettings}
+            onResetSettings={handleResetSettings}
             onPreviewAppearance={handlePreviewAppearance}
             onClearHistory={handleClearHistory}
           />

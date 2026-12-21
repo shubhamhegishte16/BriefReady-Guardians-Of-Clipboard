@@ -11,19 +11,22 @@ import {
   LayoutGrid,
   Megaphone,
   PenTool,
+  Pencil,
   Play,
   Plus,
   Search,
   ShoppingCart,
   Smartphone,
   Sparkles,
+  Trash2,
   X,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { DecorativeShapes } from "../components/layout/DecorativeShapes";
 import { TopHeaderActions } from "../components/layout/TopHeaderActions";
 import { Modal } from "../components/ui/Modal";
 import { TEMPLATE_CATEGORIES } from "../data/seedData";
+import { fetchTemplatesFromBackend } from "../services/api";
 import type {
   BriefTemplate,
   PageRoute,
@@ -31,7 +34,7 @@ import type {
   TemplateCategory,
   UserProfile,
 } from "../types/briefready";
-import { uid } from "../utils/storage";
+import { dedupeTemplatesById, uid } from "../utils/storage";
 
 interface TemplatesPageProps {
   profile: UserProfile;
@@ -39,7 +42,9 @@ interface TemplatesPageProps {
   onNavigate: (route: PageRoute) => void;
   onOpenMobileMenu: () => void;
   onUseTemplate: (template: BriefTemplate) => void;
-  onCreateTemplate: (template: BriefTemplate) => void;
+  onCreateTemplate: (template: BriefTemplate) => Promise<void> | void;
+  onUpdateTemplate: (template: BriefTemplate) => Promise<boolean> | boolean;
+  onDeleteTemplate: (templateId: string) => Promise<boolean> | boolean;
 }
 
 function getCategoryIcon(category: TemplateCategory) {
@@ -102,6 +107,8 @@ export function TemplatesPage({
   onOpenMobileMenu,
   onUseTemplate,
   onCreateTemplate,
+  onUpdateTemplate,
+  onDeleteTemplate,
 }: TemplatesPageProps) {
   const [searchQuery, setSearchQuery] = useState("");
   const [activeCategory, setActiveCategory] =
@@ -110,6 +117,12 @@ export function TemplatesPage({
     null
   );
   const [createOpen, setCreateOpen] = useState(false);
+  const [editingTemplate, setEditingTemplate] = useState<BriefTemplate | null>(
+    null
+  );
+  const [pendingDeleteTemplate, setPendingDeleteTemplate] =
+    useState<BriefTemplate | null>(null);
+  const [isDeletingTemplate, setIsDeletingTemplate] = useState(false);
 
   // Custom template form state
   const [customTitle, setCustomTitle] = useState("");
@@ -121,8 +134,12 @@ export function TemplatesPage({
   );
   const [customSample, setCustomSample] = useState("");
   const [formError, setFormError] = useState("");
+  const [isSavingTemplate, setIsSavingTemplate] = useState(false);
+  const [backendFilteredTemplates, setBackendFilteredTemplates] = useState<
+    BriefTemplate[] | null
+  >(null);
 
-  const filteredTemplates = useMemo(() => {
+  const localFilteredTemplates = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
     return templates.filter((tpl) => {
       const matchesCategory =
@@ -131,17 +148,100 @@ export function TemplatesPage({
         !query ||
         tpl.title.toLowerCase().includes(query) ||
         tpl.description.toLowerCase().includes(query) ||
-        tpl.category.toLowerCase().includes(query);
+        tpl.category.toLowerCase().includes(query) ||
+        tpl.domain.toLowerCase().includes(query);
       return matchesCategory && matchesSearch;
     });
   }, [templates, searchQuery, activeCategory]);
 
+  // Connect search and category filters to backend GET /api/templates (with instant local fallback)
+  useEffect(() => {
+    const hasFilter =
+      Boolean(searchQuery.trim()) || activeCategory !== "All Templates";
+    if (!hasFilter) {
+      setBackendFilteredTemplates(null);
+      return;
+    }
+
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void fetchTemplatesFromBackend({
+        q: searchQuery,
+        category: activeCategory,
+      })
+        .then((remote) => {
+          if (cancelled) return;
+          setBackendFilteredTemplates(dedupeTemplatesById(remote));
+        })
+        .catch(() => {
+          if (cancelled) return;
+          setBackendFilteredTemplates(null);
+        });
+    }, 180);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [searchQuery, activeCategory, templates]);
+
+  const filteredTemplates = useMemo(() => {
+    if (backendFilteredTemplates === null) {
+      return localFilteredTemplates;
+    }
+    // Always reflect live local edits/deletes immediately while keeping backend ordering primary
+    const liveMatchesById = new Map(
+      localFilteredTemplates.map((tpl) => [tpl.id, tpl])
+    );
+    const syncedFromBackend = backendFilteredTemplates
+      .filter((tpl) => liveMatchesById.has(tpl.id))
+      .map((tpl) => liveMatchesById.get(tpl.id)!);
+    return dedupeTemplatesById([
+      ...syncedFromBackend,
+      ...localFilteredTemplates,
+    ]);
+  }, [backendFilteredTemplates, localFilteredTemplates]);
+
+  function openCreateModal() {
+    setEditingTemplate(null);
+    setCustomTitle("");
+    setCustomDescription("");
+    setCustomCategory("Web Development");
+    setCustomSections(
+      "Project Goals\nCore Features\nDeliverables\nTimeline & Open Questions"
+    );
+    setCustomSample("");
+    setFormError("");
+    setCreateOpen(true);
+  }
+
+  function openEditModal(template: BriefTemplate) {
+    if (!template.isCustom) return;
+    setEditingTemplate(template);
+    setCustomTitle(template.title);
+    setCustomDescription(template.description);
+    setCustomCategory(template.category);
+    setCustomSections(template.includedSections.join("\n"));
+    setCustomSample(template.sampleRequest);
+    setFormError("");
+    setCreateOpen(true);
+  }
+
+  function closeTemplateModal() {
+    if (isSavingTemplate) return;
+    setCreateOpen(false);
+    setEditingTemplate(null);
+    setFormError("");
+  }
+
   function clearFilters() {
     setSearchQuery("");
     setActiveCategory("All Templates");
+    setBackendFilteredTemplates(null);
   }
 
-  function handleSaveCustomTemplate() {
+  async function handleSaveCustomTemplate() {
+    if (isSavingTemplate) return;
     if (!customTitle.trim() || !customDescription.trim()) {
       setFormError("Please provide both a template name and description.");
       return;
@@ -151,53 +251,100 @@ export function TemplatesPage({
       .split("\n")
       .map((s) => s.trim())
       .filter(Boolean);
+    const normalizedSections =
+      sections.length > 0 ? sections : ["Overview", "Scope"];
 
-    const newTemplate: BriefTemplate = {
-      id: uid("tpl-custom"),
-      title: customTitle.trim(),
-      description: customDescription.trim(),
-      category: customCategory,
-      domain: mapCategoryToDomain(customCategory),
-      iconKey: "custom",
-      isCustom: true,
-      sampleRequest:
-        customSample.trim() ||
-        `Project brief based on the "${customTitle.trim()}" custom template.`,
-      includedSections: sections.length > 0 ? sections : ["Overview", "Scope"],
-      defaultRequirements: sections.map((sec) => ({
-        title: sec,
-        description: `Define details for ${sec.toLowerCase()}.`,
-        classification: "Unclear",
-      })),
-      defaultScopeLedger: [
-        {
-          item: `Core scope for ${customTitle.trim()}`,
-          status: "Needs Confirmation",
-          notes: "Confirm with client before kickoff",
-        },
-      ],
-      defaultDeliverables: [
-        {
-          title: `${customTitle.trim()} handoff package`,
-          description: "Final agreed assets and documentation.",
-          completed: false,
-        },
-      ],
-      defaultQuestions: [
-        {
-          question: "What is the target deadline and primary goal for this project?",
-          reason: "Clarifies schedule and success criteria.",
-          answered: false,
-        },
-      ],
-    };
+    setIsSavingTemplate(true);
+    try {
+      if (editingTemplate) {
+        const updatedTemplate: BriefTemplate = {
+          ...editingTemplate,
+          title: customTitle.trim(),
+          description: customDescription.trim(),
+          category: customCategory,
+          domain:
+            customCategory === editingTemplate.category
+              ? editingTemplate.domain
+              : mapCategoryToDomain(customCategory),
+          isCustom: true,
+          sampleRequest:
+            customSample.trim() ||
+            `Project brief based on the "${customTitle.trim()}" custom template.`,
+          includedSections: normalizedSections,
+        };
 
-    onCreateTemplate(newTemplate);
-    setCustomTitle("");
-    setCustomDescription("");
-    setCustomSample("");
-    setFormError("");
-    setCreateOpen(false);
+        const saved = await onUpdateTemplate(updatedTemplate);
+        if (!saved) return;
+      } else {
+        const newTemplate: BriefTemplate = {
+          id: uid("tpl-custom"),
+          title: customTitle.trim(),
+          description: customDescription.trim(),
+          category: customCategory,
+          domain: mapCategoryToDomain(customCategory),
+          iconKey: "custom",
+          isCustom: true,
+          sampleRequest:
+            customSample.trim() ||
+            `Project brief based on the "${customTitle.trim()}" custom template.`,
+          includedSections: normalizedSections,
+          defaultRequirements: normalizedSections.map((sec) => ({
+            title: sec,
+            description: `Define details for ${sec.toLowerCase()}.`,
+            classification: "Unclear",
+          })),
+          defaultScopeLedger: [
+            {
+              item: `Core scope for ${customTitle.trim()}`,
+              status: "Needs Confirmation",
+              notes: "Confirm with client before kickoff",
+            },
+          ],
+          defaultDeliverables: [
+            {
+              title: `${customTitle.trim()} handoff package`,
+              description: "Final agreed assets and documentation.",
+              completed: false,
+            },
+          ],
+          defaultQuestions: [
+            {
+              question:
+                "What is the target deadline and primary goal for this project?",
+              reason: "Clarifies schedule and success criteria.",
+              answered: false,
+            },
+          ],
+        };
+
+        await onCreateTemplate(newTemplate);
+      }
+
+      setCustomTitle("");
+      setCustomDescription("");
+      setCustomSample("");
+      setFormError("");
+      setEditingTemplate(null);
+      setCreateOpen(false);
+    } finally {
+      setIsSavingTemplate(false);
+    }
+  }
+
+  async function handleConfirmDeleteTemplate() {
+    if (!pendingDeleteTemplate || isDeletingTemplate) return;
+    setIsDeletingTemplate(true);
+    try {
+      const deleted = await onDeleteTemplate(pendingDeleteTemplate.id);
+      if (deleted) {
+        if (previewTemplate?.id === pendingDeleteTemplate.id) {
+          setPreviewTemplate(null);
+        }
+        setPendingDeleteTemplate(null);
+      }
+    } finally {
+      setIsDeletingTemplate(false);
+    }
   }
 
   return (
@@ -230,7 +377,7 @@ export function TemplatesPage({
 
           <button
             type="button"
-            onClick={() => setCreateOpen(true)}
+            onClick={openCreateModal}
             className="br-btn-primary inline-flex items-center justify-center gap-2 rounded-xl px-5 py-3 text-[14.5px] font-bold shrink-0 md:mb-1"
           >
             <Plus size={18} strokeWidth={2.4} />
@@ -363,9 +510,29 @@ export function TemplatesPage({
                           {template.title}
                         </h2>
                         {template.isCustom && (
-                          <span className="rounded-full bg-amber-100 dark:bg-amber-950/60 px-2 py-0.5 text-[10.5px] font-bold text-amber-800 dark:text-amber-300 shrink-0">
-                            Custom
-                          </span>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <span className="rounded-full bg-amber-100 dark:bg-amber-950/60 px-2 py-0.5 text-[10.5px] font-bold text-amber-800 dark:text-amber-300">
+                              Custom
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => openEditModal(template)}
+                              title="Edit custom template"
+                              aria-label={`Edit ${template.title}`}
+                              className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-line bg-surface text-ink-secondary hover:border-brand-accent/40 hover:bg-brand-soft hover:text-brand-accent transition-colors"
+                            >
+                              <Pencil size={12.5} />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setPendingDeleteTemplate(template)}
+                              title="Delete custom template"
+                              aria-label={`Delete ${template.title}`}
+                              className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-line bg-surface text-ink-secondary hover:border-rose-300 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/50 transition-colors"
+                            >
+                              <Trash2 size={12.5} />
+                            </button>
+                          </div>
                         )}
                       </div>
                       <p className="mt-1.5 text-[13.5px] leading-[1.48] text-ink-muted">
@@ -503,27 +670,39 @@ export function TemplatesPage({
         )}
       </Modal>
 
-      {/* Create Custom Template Modal */}
+      {/* Create / Edit Custom Template Modal */}
       <Modal
         open={createOpen}
-        onClose={() => setCreateOpen(false)}
-        title="Create Custom Template"
-        subtitle="Save a reusable project brief structure locally in your browser."
+        onClose={closeTemplateModal}
+        title={
+          editingTemplate ? "Edit Custom Template" : "Create Custom Template"
+        }
+        subtitle={
+          editingTemplate
+            ? "Update this custom template. Changes sync with your BriefReady backend."
+            : "Save a reusable project brief structure synced with your BriefReady backend."
+        }
         footer={
           <>
             <button
               type="button"
-              onClick={() => setCreateOpen(false)}
-              className="br-btn-outline rounded-xl px-4 py-2 text-sm font-semibold"
+              disabled={isSavingTemplate}
+              onClick={closeTemplateModal}
+              className="br-btn-outline rounded-xl px-4 py-2 text-sm font-semibold disabled:opacity-65"
             >
               Cancel
             </button>
             <button
               type="button"
-              onClick={handleSaveCustomTemplate}
-              className="br-btn-primary rounded-xl px-5 py-2 text-sm font-bold"
+              disabled={isSavingTemplate}
+              onClick={() => void handleSaveCustomTemplate()}
+              className="br-btn-primary rounded-xl px-5 py-2 text-sm font-bold disabled:opacity-65 disabled:cursor-not-allowed"
             >
-              Save Template
+              {isSavingTemplate
+                ? "Saving..."
+                : editingTemplate
+                ? "Save Changes"
+                : "Save Template"}
             </button>
           </>
         }
@@ -608,6 +787,43 @@ export function TemplatesPage({
             />
           </div>
         </div>
+      </Modal>
+      {/* Delete Custom Template Confirmation Modal */}
+      <Modal
+        open={Boolean(pendingDeleteTemplate)}
+        onClose={() => {
+          if (!isDeletingTemplate) setPendingDeleteTemplate(null);
+        }}
+        title="Delete Custom Template?"
+        subtitle="This will permanently remove the custom template from the database and local storage."
+        maxWidthClass="max-w-md"
+        footer={
+          <>
+            <button
+              type="button"
+              disabled={isDeletingTemplate}
+              onClick={() => setPendingDeleteTemplate(null)}
+              className="br-btn-outline rounded-xl px-4 py-2 text-sm font-semibold disabled:opacity-65"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={isDeletingTemplate}
+              onClick={() => void handleConfirmDeleteTemplate()}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white px-4 py-2 text-sm font-bold transition-colors disabled:opacity-65 disabled:cursor-not-allowed"
+            >
+              <Trash2 size={14} />
+              <span>{isDeletingTemplate ? "Deleting..." : "Delete Template"}</span>
+            </button>
+          </>
+        }
+      >
+        <p className="text-sm text-ink-secondary">
+          Are you sure you want to delete{" "}
+          <strong className="text-ink">{pendingDeleteTemplate?.title}</strong>?
+          Built-in templates and saved briefs will not be affected.
+        </p>
       </Modal>
     </div>
   );

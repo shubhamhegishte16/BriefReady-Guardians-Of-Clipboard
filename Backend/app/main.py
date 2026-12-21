@@ -6,7 +6,11 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from app.routes.analysis import router as analysis_router
 from app.routes.briefs import router as briefs_router
+from app.routes.settings import router as settings_router
+from app.routes.templates import router as templates_router
 from app.services.brief_store import init_db
+from app.services.settings_store import init_settings_db
+from app.services.template_store import init_templates_db
 
 # Load Backend/.env explicitly so running from root or Backend/ works identically
 _ENV_PATH = Path(__file__).resolve().parent.parent / ".env"
@@ -66,5 +70,9 @@ async def unhandled_exception_handler(_request: Request, _exc: Exception):
 
 
 init_db()
+init_templates_db()
+init_settings_db()
 app.include_router(analysis_router)
 app.include_router(briefs_router)
+app.include_router(templates_router)
+app.include_router(settings_router)

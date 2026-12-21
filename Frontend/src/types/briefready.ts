@@ -120,6 +120,8 @@ export interface BriefTemplate {
   defaultDeliverables: Omit<DeliverableItem, "id">[];
   defaultQuestions: Omit<ClarificationQuestion, "id">[];
   defaultScopeLedger: Omit<ScopeLedgerItem, "id">[];
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface UserProfile {
@@ -136,6 +138,25 @@ export interface AppSettings {
   includeSuggestedDeliverables: boolean;
   displayClarificationQuestions: boolean;
   detailLevel: DetailLevel;
+  updatedAt?: string | null;
+}
+
+export interface StorageStats {
+  storageEngine: string;
+  databaseBytes: number;
+  briefsCount: number;
+  customTemplatesCount: number;
+  builtInTemplatesCount: number;
+  settingsPersisted: boolean;
+}
+
+export interface AppInfo {
+  appName: string;
+  version: string;
+  storageEngine: string;
+  geminiModel: string;
+  geminiConfigured: boolean;
+  authMode: string;
 }
 
 export interface HelpTopic {
