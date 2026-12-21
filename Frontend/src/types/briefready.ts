@@ -54,6 +54,7 @@ export interface RequirementItem {
   description: string;
   classification: RequirementClassification;
   evidenceQuote?: string;
+  explanation?: string;
 }
 
 export interface ScopeLedgerItem {
@@ -68,6 +69,8 @@ export interface DeliverableItem {
   title: string;
   description: string;
   completed: boolean;
+  priority?: "P0" | "P1" | "P2";
+  sourceType?: "Requested" | "Suggested";
 }
 
 export interface ClarificationQuestion {
@@ -76,6 +79,7 @@ export interface ClarificationQuestion {
   reason: string;
   answered: boolean;
   answer?: string;
+  priority?: "P0" | "P1" | "P2";
 }
 
 export interface ProjectBrief {
@@ -88,7 +92,7 @@ export interface ProjectBrief {
   updatedAt: string; // ISO date string
   clientMessage: string;
   isDraftFromBackendMissing?: boolean;
-  sourceLabel?: "Sample Brief" | "Local Draft" | "From Template";
+  sourceLabel?: "Sample Brief" | "Local Draft" | "From Template" | "AI Analysis";
   requirements: RequirementItem[];
   scopeLedger: ScopeLedgerItem[];
   deliverables: DeliverableItem[];

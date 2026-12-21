@@ -1,0 +1,171 @@
+import type {
+  ProjectBrief,
+  RequirementClassification,
+  ScopeStatus,
+  WorkspaceDomain,
+} from "../types/briefready";
+import { uid } from "../utils/storage";
+
+const API_BASE_URL = (
+  import.meta.env.VITE_API_BASE_URL || "http://localhost:8000"
+).replace(/\/+$/, "");
+
+interface BackendOverview {
+  project_title: string;
+  project_summary: string;
+  project_domain: WorkspaceDomain;
+  main_objective: string;
+}
+
+interface BackendRequirement {
+  id: string;
+  title: string;
+  description: string;
+  classification: RequirementClassification;
+  source_quote: string | null;
+  explanation: string;
+}
+
+interface BackendDeliverable {
+  id: string;
+  title: string;
+  description: string;
+  priority: "P0" | "P1" | "P2";
+  source_type: "Requested" | "Suggested";
+  completed: boolean;
+}
+
+interface BackendQuestion {
+  id: string;
+  question: string;
+  priority: "P0" | "P1" | "P2";
+  reason: string;
+}
+
+interface BackendScopeItem {
+  id: string;
+  item: string;
+  status: ScopeStatus;
+  notes: string;
+}
+
+export interface AnalyzeApiResponse {
+  original_message: string;
+  overview: BackendOverview;
+  requirements: BackendRequirement[];
+  deliverables: BackendDeliverable[];
+  clarification_questions: BackendQuestion[];
+  scope_ledger: BackendScopeItem[];
+  verification_summary: {
+    verified_quotes: number;
+    downgraded_to_unverified: number;
+    stripped_unverified_quotes: number;
+  };
+  model_used: string;
+}
+
+function extractErrorMessage(payload: unknown, fallback: string): string {
+  if (!payload || typeof payload !== "object") return fallback;
+  const detail = (payload as { detail?: unknown }).detail;
+  if (typeof detail === "string" && detail.trim()) return detail;
+  if (Array.isArray(detail) && detail.length > 0) {
+    const first = detail[0] as { msg?: string };
+    if (first?.msg) return first.msg;
+  }
+  return fallback;
+}
+
+export async function analyzeClientRequest(
+  clientMessage: string,
+  projectDomain: WorkspaceDomain
+): Promise<ProjectBrief> {
+  const controller = new AbortController();
+  const timeoutId = window.setTimeout(() => controller.abort(), 50000);
+
+  try {
+    const response = await fetch(`${API_BASE_URL}/api/analyze`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      body: JSON.stringify({
+        client_message: clientMessage,
+        project_domain: projectDomain,
+      }),
+      signal: controller.signal,
+    });
+
+    const data = await response.json().catch(() => null);
+
+    if (!response.ok) {
+      const msg = extractErrorMessage(
+        data,
+        `Analysis failed with status ${response.status}.`
+      );
+      throw new Error(msg);
+    }
+
+    const result = data as AnalyzeApiResponse;
+    const now = new Date().toISOString();
+
+    return {
+      id: uid("brief"),
+      title: result.overview.project_title,
+      subtitle: result.overview.project_summary,
+      domain: result.overview.project_domain,
+      status: "Ready",
+      createdAt: now,
+      updatedAt: now,
+      clientMessage: result.original_message,
+      isDraftFromBackendMissing: false,
+      sourceLabel: "AI Analysis",
+      requirements: result.requirements.map((r) => ({
+        id: r.id || uid("req"),
+        title: r.title,
+        description: r.description,
+        classification: r.classification,
+        evidenceQuote: r.source_quote ?? undefined,
+        explanation: r.explanation,
+      })),
+      scopeLedger: result.scope_ledger.map((s) => ({
+        id: s.id || uid("scope"),
+        item: s.item,
+        status: s.status,
+        notes: s.notes,
+      })),
+      deliverables: result.deliverables.map((d) => ({
+        id: d.id || uid("del"),
+        title: d.title,
+        description: d.description,
+        completed: false,
+        priority: d.priority,
+        sourceType: d.source_type,
+      })),
+      clarificationQuestions: result.clarification_questions.map((q) => ({
+        id: q.id || uid("q"),
+        question: q.question,
+        reason: `[${q.priority}] ${q.reason}`,
+        answered: false,
+        priority: q.priority,
+      })),
+    };
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "AbortError") {
+      throw new Error(
+        "The analysis request timed out. Please check the backend and try again."
+      );
+    }
+    if (err instanceof TypeError) {
+      throw new Error(
+        `Cannot reach the BriefReady backend at ${API_BASE_URL}. Make sure FastAPI is running.`
+      );
+    }
+    if (err instanceof Error) {
+      throw err;
+    }
+    throw new Error("Unexpected error while analyzing the request.");
+  } finally {
+    window.clearTimeout(timeoutId);
+  }
+}

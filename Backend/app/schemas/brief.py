@@ -1,0 +1,99 @@
+from typing import Literal, Optional
+from pydantic import BaseModel, Field, field_validator
+
+ProjectDomain = Literal["Website", "Mobile App", "Branding", "General Software"]
+RequirementClassification = Literal["Confirmed", "Unclear", "Missing", "Unverified"]
+PriorityLevel = Literal["P0", "P1", "P2"]
+DeliverableSourceType = Literal["Requested", "Suggested"]
+ScopeStatus = Literal["In Scope", "Out of Scope", "Needs Confirmation"]
+
+
+class AnalyzeRequest(BaseModel):
+    client_message: str = Field(
+        ...,
+        max_length=5000,
+        description="Raw unstructured client request message.",
+    )
+    project_domain: ProjectDomain = Field(
+        default="General Software",
+        description="Selected project domain.",
+    )
+
+    @field_validator("client_message")
+    @classmethod
+    def validate_non_empty_message(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Client message cannot be empty or whitespace only.")
+        return cleaned
+
+
+class ProjectOverview(BaseModel):
+    project_title: str = Field(..., min_length=1, max_length=120)
+    project_summary: str = Field(..., min_length=1, max_length=500)
+    project_domain: ProjectDomain
+    main_objective: str = Field(..., min_length=1, max_length=400)
+
+
+class RequirementItem(BaseModel):
+    id: str = Field(..., min_length=1)
+    title: str = Field(..., min_length=1, max_length=120)
+    description: str = Field(..., min_length=1, max_length=600)
+    classification: RequirementClassification
+    source_quote: Optional[str] = Field(
+        default=None,
+        description="Exact verbatim quote from the original client message, or null if none exists.",
+    )
+    explanation: str = Field(..., min_length=1, max_length=500)
+
+
+class DeliverableItem(BaseModel):
+    id: str = Field(..., min_length=1)
+    title: str = Field(..., min_length=1, max_length=120)
+    description: str = Field(..., min_length=1, max_length=400)
+    priority: PriorityLevel
+    source_type: DeliverableSourceType = Field(
+        description="Requested if explicitly asked by the client, Suggested if recommended by BriefReady."
+    )
+    completed: bool = False
+
+
+class ClarificationQuestion(BaseModel):
+    id: str = Field(..., min_length=1)
+    question: str = Field(..., min_length=1, max_length=400)
+    priority: PriorityLevel
+    reason: str = Field(..., min_length=1, max_length=400)
+
+
+class ScopeLedgerItem(BaseModel):
+    id: str = Field(..., min_length=1)
+    item: str = Field(..., min_length=1, max_length=160)
+    status: ScopeStatus
+    notes: str = Field(..., min_length=1, max_length=400)
+
+
+class GeminiAnalysisOutput(BaseModel):
+    """Structured schema enforced on Gemini 3.5 Flash-Lite responses."""
+
+    overview: ProjectOverview
+    requirements: list[RequirementItem] = Field(default_factory=list)
+    deliverables: list[DeliverableItem] = Field(default_factory=list)
+    clarification_questions: list[ClarificationQuestion] = Field(default_factory=list)
+    scope_ledger: list[ScopeLedgerItem] = Field(default_factory=list)
+
+
+class VerificationSummary(BaseModel):
+    verified_quotes: int = 0
+    downgraded_to_unverified: int = 0
+    stripped_unverified_quotes: int = 0
+
+
+class AnalyzeResponse(BaseModel):
+    original_message: str
+    overview: ProjectOverview
+    requirements: list[RequirementItem]
+    deliverables: list[DeliverableItem]
+    clarification_questions: list[ClarificationQuestion]
+    scope_ledger: list[ScopeLedgerItem]
+    verification_summary: VerificationSummary
+    model_used: str

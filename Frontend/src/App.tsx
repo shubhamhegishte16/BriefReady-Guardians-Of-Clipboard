@@ -19,16 +19,18 @@ import type {
 import {
   clearAllBriefHistory,
   createBriefFromTemplate,
-  createDraftBriefFromRequest,
   getAllTemplates,
   loadBriefs,
+  loadBriefsFromIndexedDB,
   loadCustomTemplates,
   loadSettings,
   saveBriefs,
   saveCustomTemplates,
   saveSettings,
+  syncBriefsToIndexedDB,
   uid,
 } from "./utils/storage";
+import { analyzeClientRequest } from "./services/api";
 
 const VALID_ROUTES: PageRoute[] = [
   "workspace",
@@ -72,11 +74,13 @@ function App() {
   const [analysisBackRoute, setAnalysisBackRoute] =
     useState<PageRoute>("workspace");
 
-  // Workspace prefill state
+  // Workspace prefill & analysis state
   const [workspacePrefill, setWorkspacePrefill] = useState<{
     message: string;
     domain?: WorkspaceDomain;
   }>({ message: "" });
+  const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [analysisError, setAnalysisError] = useState("");
 
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
@@ -96,6 +100,22 @@ function App() {
       );
     }
   }, [settings.appearance]);
+
+  // Hydrate / sync briefs with IndexedDB on mount
+  useEffect(() => {
+    let cancelled = false;
+    void loadBriefsFromIndexedDB().then((idbBriefs) => {
+      if (cancelled) return;
+      if (idbBriefs && idbBriefs.length > 0) {
+        setBriefs(idbBriefs);
+      } else {
+        void syncBriefsToIndexedDB(loadBriefs());
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Sync browser hash navigation
   useEffect(() => {
@@ -134,21 +154,38 @@ function App() {
     window.scrollTo({ top: 0, behavior: "smooth" });
   }, []);
 
-  // Screen 01 -> Screen 02
+  // Screen 01 -> Screen 02 via FastAPI + Gemini
   const handleAnalyzeRequest = useCallback(
-    (message: string, domain: ProjectDomain) => {
-      const draftBrief = createDraftBriefFromRequest(message, domain);
-      setActiveBrief(draftBrief);
-      setAnalysisMode("edit");
-      setAnalysisBackRoute("workspace");
-      setWorkspacePrefill({ message, domain: mapToWorkspaceDomain(domain) });
-      navigate("analysis");
-      notify(
-        "Opened local draft brief. Connect FastAPI + Gemini backend for AI extraction.",
-        "info"
-      );
+    async (message: string, domain: WorkspaceDomain) => {
+      if (isAnalyzing) return;
+      setIsAnalyzing(true);
+      setAnalysisError("");
+      setWorkspacePrefill({ message, domain });
+
+      try {
+        const analyzedBrief = await analyzeClientRequest(message, domain);
+        setBriefs((prev) => {
+          const next = [analyzedBrief, ...prev];
+          saveBriefs(next);
+          return next;
+        });
+        setActiveBrief(analyzedBrief);
+        setAnalysisMode("edit");
+        setAnalysisBackRoute("workspace");
+        navigate("analysis");
+        notify("Brief analyzed with Gemini 3.5 Flash-Lite and saved locally.");
+      } catch (err) {
+        const errorMessage =
+          err instanceof Error
+            ? err.message
+            : "Failed to analyze request. Please try again.";
+        setAnalysisError(errorMessage);
+        notify(errorMessage, "warning");
+      } finally {
+        setIsAnalyzing(false);
+      }
     },
-    [navigate, notify]
+    [isAnalyzing, navigate, notify]
   );
 
   // Screen 02 save
@@ -277,6 +314,8 @@ function App() {
             defaultDomain={settings.defaultDomain}
             initialMessage={workspacePrefill.message}
             initialDomain={workspacePrefill.domain}
+            isAnalyzing={isAnalyzing}
+            analysisError={analysisError}
             onNavigate={navigate}
             onOpenMobileMenu={() => setMobileMenuOpen(true)}
             onAnalyze={handleAnalyzeRequest}
@@ -300,6 +339,8 @@ function App() {
           <WorkspacePage
             profile={settings.profile}
             defaultDomain={settings.defaultDomain}
+            isAnalyzing={isAnalyzing}
+            analysisError={analysisError}
             onNavigate={navigate}
             onOpenMobileMenu={() => setMobileMenuOpen(true)}
             onAnalyze={handleAnalyzeRequest}

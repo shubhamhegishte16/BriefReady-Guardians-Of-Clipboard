@@ -6,6 +6,7 @@ import {
   Globe,
   LayoutGrid,
   Lightbulb,
+  Loader2,
   Palette,
   PenTool,
   ShoppingCart,
@@ -29,9 +30,11 @@ interface WorkspacePageProps {
   defaultDomain: SettingsDomain;
   initialMessage?: string;
   initialDomain?: WorkspaceDomain;
+  isAnalyzing?: boolean;
+  analysisError?: string;
   onNavigate: (route: PageRoute) => void;
   onOpenMobileMenu: () => void;
-  onAnalyze: (message: string, domain: ProjectDomain) => void;
+  onAnalyze: (message: string, domain: WorkspaceDomain) => Promise<void> | void;
 }
 
 const DOMAIN_OPTIONS: {
@@ -55,6 +58,8 @@ export function WorkspacePage({
   defaultDomain,
   initialMessage = "",
   initialDomain,
+  isAnalyzing = false,
+  analysisError = "",
   onNavigate,
   onOpenMobileMenu,
   onAnalyze,
@@ -86,12 +91,13 @@ export function WorkspacePage({
   }
 
   function handleSubmit() {
+    if (isAnalyzing) return;
     if (!message.trim()) {
       setError("Paste a client message or try a sample request before analyzing.");
       return;
     }
     setError("");
-    onAnalyze(message.trim(), selectedDomain ?? "General Software");
+    void onAnalyze(message.trim(), selectedDomain ?? "General Software");
   }
 
   return (
@@ -298,26 +304,35 @@ export function WorkspacePage({
           {/* Footer / Analyze CTA */}
           <div className="mt-5 flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-between gap-3">
             <div className="text-[12.5px] min-w-0">
-              {error ? (
+              {error || analysisError ? (
                 <p className="font-semibold text-rose-600 dark:text-rose-400">
-                  {error}
+                  {error || analysisError}
                 </p>
               ) : (
                 <p className="text-ink-muted">
-                  Opens Brief Analysis in local draft mode (connect FastAPI +
-                  Gemini for automated extraction).
+                  Powered by Gemini 3.5 Flash-Lite with source-quote verification.
                 </p>
               )}
             </div>
 
             <button
               type="button"
+              disabled={isAnalyzing}
               onClick={handleSubmit}
-              className="br-btn-primary inline-flex items-center justify-center gap-2.5 rounded-xl px-6 py-2.5 text-[14.5px] font-bold shrink-0"
+              className="br-btn-primary inline-flex items-center justify-center gap-2.5 rounded-xl px-6 py-2.5 text-[14.5px] font-bold shrink-0 disabled:opacity-65 disabled:cursor-not-allowed"
             >
-              <Sparkles size={17} className="fill-current" />
-              <span>Analyze Request</span>
-              <ArrowRight size={18} />
+              {isAnalyzing ? (
+                <>
+                  <Loader2 size={17} className="animate-spin" />
+                  <span>Analyzing...</span>
+                </>
+              ) : (
+                <>
+                  <Sparkles size={17} className="fill-current" />
+                  <span>Analyze Request</span>
+                  <ArrowRight size={18} />
+                </>
+              )}
             </button>
           </div>
         </section>

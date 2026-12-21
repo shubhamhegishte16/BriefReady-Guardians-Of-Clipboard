@@ -34,6 +34,65 @@ export function loadBriefs(): ProjectBrief[] {
   }
 }
 
+const IDB_NAME = "briefready_db";
+const IDB_VERSION = 1;
+const IDB_STORE = "briefs";
+
+function openBriefsDB(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    if (typeof window === "undefined" || !("indexedDB" in window)) {
+      reject(new Error("IndexedDB is not supported in this browser."));
+      return;
+    }
+    const request = window.indexedDB.open(IDB_NAME, IDB_VERSION);
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      if (!db.objectStoreNames.contains(IDB_STORE)) {
+        db.createObjectStore(IDB_STORE, { keyPath: "id" });
+      }
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error ?? new Error("Failed to open IndexedDB."));
+  });
+}
+
+export async function syncBriefsToIndexedDB(briefs: ProjectBrief[]): Promise<void> {
+  try {
+    const db = await openBriefsDB();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(IDB_STORE, "readwrite");
+      const store = tx.objectStore(IDB_STORE);
+      store.clear();
+      briefs.forEach((brief) => {
+        store.put(brief);
+      });
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    db.close();
+  } catch {
+    // Gracefully fall back to localStorage if IndexedDB is unavailable
+  }
+}
+
+export async function loadBriefsFromIndexedDB(): Promise<ProjectBrief[] | null> {
+  try {
+    const db = await openBriefsDB();
+    const items = await new Promise<ProjectBrief[]>((resolve, reject) => {
+      const tx = db.transaction(IDB_STORE, "readonly");
+      const store = tx.objectStore(IDB_STORE);
+      const req = store.getAll();
+      req.onsuccess = () => resolve((req.result as ProjectBrief[]) ?? []);
+      req.onerror = () => reject(req.error);
+    });
+    db.close();
+    items.sort((a, b) => (b.updatedAt || "").localeCompare(a.updatedAt || ""));
+    return items;
+  } catch {
+    return null;
+  }
+}
+
 export function saveBriefs(briefs: ProjectBrief[]): void {
   try {
     localStorage.setItem(KEYS.initialized, "true");
@@ -41,6 +100,7 @@ export function saveBriefs(briefs: ProjectBrief[]): void {
   } catch {
     // Ignore quota errors gracefully
   }
+  void syncBriefsToIndexedDB(briefs);
 }
 
 export function loadCustomTemplates(): BriefTemplate[] {
@@ -95,6 +155,7 @@ export function clearAllBriefHistory(): void {
   } catch {
     // Ignore
   }
+  void syncBriefsToIndexedDB([]);
 }
 
 export function getBriefReadyStorageBytes(): number {
