@@ -604,6 +604,13 @@ function App() {
   const handlePreviewAppearance = useCallback(
     (mode: "light" | "dark") => {
       applyThemeAttribute(mode);
+      setSettings((prev) => {
+        if (prev.appearance === mode) return prev;
+        const next = { ...prev, appearance: mode };
+        saveSettings(next);
+        return next;
+      });
+      void saveSettingsToBackend({ appearance: mode }).catch(() => {});
     },
     [applyThemeAttribute]
   );

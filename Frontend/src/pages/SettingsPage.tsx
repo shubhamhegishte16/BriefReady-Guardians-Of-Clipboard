@@ -91,19 +91,13 @@ export function SettingsPage({
   const savedAppearanceRef = useRef<"light" | "dark">(settings.appearance);
 
   useEffect(() => {
-    setDraft(settings);
-    setNameInput(settings.profile.displayName);
-    setEmailInput(settings.profile.email);
-    setIsDirty(false);
+    setDraft((prev) => (isDirty ? { ...prev, appearance: settings.appearance } : settings));
+    if (!isDirty) {
+      setNameInput(settings.profile.displayName);
+      setEmailInput(settings.profile.email);
+    }
     savedAppearanceRef.current = settings.appearance;
-  }, [settings]);
-
-  // Restore saved theme if user previews an appearance and navigates away without saving
-  useEffect(() => {
-    return () => {
-      onPreviewAppearance(savedAppearanceRef.current);
-    };
-  }, [onPreviewAppearance]);
+  }, [settings, isDirty]);
 
   const refreshStorageStats = useCallback(async () => {
     try {
@@ -154,7 +148,8 @@ export function SettingsPage({
   }
 
   function handleAppearanceSelect(mode: "light" | "dark") {
-    updateDraft({ appearance: mode });
+    savedAppearanceRef.current = mode;
+    setDraft((prev) => ({ ...prev, appearance: mode }));
     onPreviewAppearance(mode);
   }
 
