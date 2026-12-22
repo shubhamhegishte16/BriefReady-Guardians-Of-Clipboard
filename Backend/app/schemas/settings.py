@@ -16,6 +16,8 @@ _BASIC_EMAIL_RE = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
 
 def _validate_optional_email(value: str) -> str:
     cleaned = value.strip()
+    if cleaned and any(ch.isupper() for ch in cleaned):
+        raise ValueError("Email address must not contain capital letters.")
     if cleaned and not _BASIC_EMAIL_RE.match(cleaned):
         raise ValueError("Please provide a valid email address.")
     return cleaned

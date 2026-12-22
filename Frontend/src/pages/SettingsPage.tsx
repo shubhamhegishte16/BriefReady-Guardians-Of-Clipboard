@@ -80,6 +80,7 @@ export function SettingsPage({
   const [editProfileOpen, setEditProfileOpen] = useState(false);
   const [nameInput, setNameInput] = useState(settings.profile.displayName);
   const [emailInput, setEmailInput] = useState(settings.profile.email);
+  const [emailError, setEmailError] = useState("");
 
   const [clearModalOpen, setClearModalOpen] = useState(false);
   const [infoModal, setInfoModal] = useState<"privacy" | "app" | null>(null);
@@ -158,12 +159,24 @@ export function SettingsPage({
   }
 
   function handleApplyProfile() {
+    const cleanedEmail = emailInput.trim();
+    if (cleanedEmail && /[A-Z]/.test(cleanedEmail)) {
+      setEmailError("Email address must not contain capital letters.");
+      return;
+    }
+    if (cleanedEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanedEmail)) {
+      setEmailError(
+        "Enter a valid email address with @ and no spaces (e.g. name@example.com)."
+      );
+      return;
+    }
+    setEmailError("");
     setDraft((prev) => ({
       ...prev,
       profile: {
         ...prev.profile,
         displayName: nameInput.trim(),
-        email: emailInput.trim(),
+        email: cleanedEmail,
       },
     }));
     setIsDirty(true);
@@ -252,6 +265,7 @@ export function SettingsPage({
                 onClick={() => {
                   setNameInput(draft.profile.displayName);
                   setEmailInput(draft.profile.email);
+                  setEmailError("");
                   setEditProfileOpen(true);
                 }}
                 className="inline-flex items-center gap-1.5 rounded-full border border-brand-accent/40 bg-brand-soft/50 px-3.5 py-1.5 text-[13px] font-semibold text-brand-accent hover:bg-brand-soft transition-colors"
@@ -678,10 +692,20 @@ export function SettingsPage({
             <input
               type="email"
               value={emailInput}
-              onChange={(e) => setEmailInput(e.target.value)}
+              onChange={(e) => {
+                setEmailInput(e.target.value.replace(/\s+/g, "").toLowerCase());
+                if (emailError) setEmailError("");
+              }}
               placeholder="name@example.com"
-              className="br-input w-full rounded-xl px-3.5 py-2.5 text-sm"
+              className={`br-input w-full rounded-xl px-3.5 py-2.5 text-sm ${
+                emailError ? "border-rose-500 focus:border-rose-500" : ""
+              }`}
             />
+            {emailError && (
+              <p className="mt-1.5 text-xs font-semibold text-rose-600 dark:text-rose-400">
+                {emailError}
+              </p>
+            )}
           </div>
         </div>
       </Modal>
