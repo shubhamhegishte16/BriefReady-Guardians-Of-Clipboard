@@ -43,7 +43,7 @@ export function TopHeaderActions({
   return (
     <div
       ref={containerRef}
-      className="relative z-20 flex items-center justify-between lg:justify-end gap-3 mb-1"
+      className="relative z-40 flex items-center justify-between lg:justify-end gap-3 mb-1"
     >
       {/* Mobile menu trigger */}
       <button
@@ -72,7 +72,7 @@ export function TopHeaderActions({
             </button>
 
             {notifOpen && (
-              <div className="absolute right-0 mt-2 w-72 rounded-2xl br-card shadow-elevated p-4 z-40">
+              <div className="absolute right-0 mt-2 w-72 rounded-2xl br-card shadow-elevated p-4 z-50">
                 <p className="text-sm font-bold text-ink mb-2">
                   Workspace Activity
                 </p>
@@ -113,7 +113,7 @@ export function TopHeaderActions({
           </button>
 
           {profileOpen && (
-            <div className="absolute right-0 mt-2 w-60 rounded-2xl br-card shadow-elevated p-3 z-40">
+            <div className="absolute right-0 mt-2 w-60 rounded-2xl br-card shadow-elevated p-3 z-50">
               <div className="px-2 py-2 border-b border-line mb-2">
                 <p className="text-sm font-bold text-ink truncate">
                   {profile.displayName || "Guest User"}
