@@ -14,7 +14,10 @@ import { maskPiiWithMap, unmaskText } from "../utils/pii";
 import { uid } from "../utils/storage";
 
 const API_BASE_URL = (
-  import.meta.env.VITE_API_BASE_URL || "http://localhost:8000"
+  import.meta.env.VITE_API_BASE_URL ||
+  (import.meta.env.PROD
+    ? "https://briefready-backend-5gfd.onrender.com"
+    : "http://localhost:8000")
 ).replace(/\/+$/, "");
 
 const SESSION_STORAGE_KEY = "briefready_session_id_v1";
@@ -107,7 +110,7 @@ export async function analyzeClientRequest(
   options?: { maskPii?: boolean; detailLevel?: DetailLevel }
 ): Promise<ProjectBrief> {
   const controller = new AbortController();
-  const timeoutId = window.setTimeout(() => controller.abort(), 50000);
+  const timeoutId = window.setTimeout(() => controller.abort(), 75000);
 
   const piiResult = options?.maskPii
     ? maskPiiWithMap(clientMessage)
