@@ -9,11 +9,29 @@ import type {
   TemplateCategory,
   WorkspaceDomain,
 } from "../types/briefready";
+import { maskPiiWithMap, unmaskText } from "../utils/pii";
 import { uid } from "../utils/storage";
 
 const API_BASE_URL = (
   import.meta.env.VITE_API_BASE_URL || "http://localhost:8000"
 ).replace(/\/+$/, "");
+
+const SESSION_STORAGE_KEY = "briefready_session_id_v1";
+
+export function getWorkspaceSessionId(): string {
+  try {
+    const existing = localStorage.getItem(SESSION_STORAGE_KEY);
+    if (existing && existing.trim()) return existing;
+    const generated =
+      typeof crypto !== "undefined" && "randomUUID" in crypto
+        ? crypto.randomUUID()
+        : `sess-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    localStorage.setItem(SESSION_STORAGE_KEY, generated);
+    return generated;
+  } catch {
+    return "default";
+  }
+}
 
 interface BackendOverview {
   project_title: string;
@@ -29,6 +47,8 @@ interface BackendRequirement {
   classification: RequirementClassification;
   source_quote: string | null;
   explanation: string;
+  source_span?: { start: number; end: number } | null;
+  message_id?: string | null;
 }
 
 interface BackendDeliverable {
@@ -82,10 +102,15 @@ function extractErrorMessage(payload: unknown, fallback: string): string {
 
 export async function analyzeClientRequest(
   clientMessage: string,
-  projectDomain: WorkspaceDomain
+  projectDomain: WorkspaceDomain,
+  options?: { maskPii?: boolean }
 ): Promise<ProjectBrief> {
   const controller = new AbortController();
   const timeoutId = window.setTimeout(() => controller.abort(), 50000);
+
+  const piiResult = options?.maskPii
+    ? maskPiiWithMap(clientMessage)
+    : { maskedText: clientMessage, replacements: [] };
 
   try {
     const response = await fetch(`${API_BASE_URL}/api/analyze`, {
@@ -93,9 +118,10 @@ export async function analyzeClientRequest(
       headers: {
         "Content-Type": "application/json",
         Accept: "application/json",
+        "X-Session-ID": getWorkspaceSessionId(),
       },
       body: JSON.stringify({
-        client_message: clientMessage,
+        client_message: piiResult.maskedText,
         project_domain: projectDomain,
       }),
       signal: controller.signal,
@@ -114,6 +140,10 @@ export async function analyzeClientRequest(
 
     const result = data as AnalyzeApiResponse;
     const now = new Date().toISOString();
+    const restoredMessage =
+      piiResult.replacements.length > 0
+        ? clientMessage
+        : result.original_message;
 
     return {
       id: uid("brief"),
@@ -123,17 +153,29 @@ export async function analyzeClientRequest(
       status: "Ready",
       createdAt: now,
       updatedAt: now,
-      clientMessage: result.original_message,
+      clientMessage: restoredMessage,
       isDraftFromBackendMissing: false,
       sourceLabel: "AI Analysis",
-      requirements: result.requirements.map((r) => ({
-        id: r.id || uid("req"),
-        title: r.title,
-        description: r.description,
-        classification: r.classification,
-        evidenceQuote: r.source_quote ?? undefined,
-        explanation: r.explanation,
-      })),
+      requirements: result.requirements.map((r) => {
+        const quote = r.source_quote
+          ? unmaskText(r.source_quote, piiResult.replacements)
+          : undefined;
+        let span = r.source_span ?? undefined;
+        if (piiResult.replacements.length > 0 && quote) {
+          const idx = restoredMessage.indexOf(quote);
+          span = idx !== -1 ? { start: idx, end: idx + quote.length } : undefined;
+        }
+        return {
+          id: r.id || uid("req"),
+          title: r.title,
+          description: unmaskText(r.description, piiResult.replacements),
+          classification: r.classification,
+          evidenceQuote: quote,
+          explanation: unmaskText(r.explanation, piiResult.replacements),
+          sourceSpan: span,
+          messageId: r.message_id ?? undefined,
+        };
+      }),
       scopeLedger: result.scope_ledger.map((s) => ({
         id: s.id || uid("scope"),
         item: s.item,
@@ -179,7 +221,10 @@ export async function analyzeClientRequest(
 export async function fetchBriefsFromBackend(): Promise<ProjectBrief[]> {
   const response = await fetch(`${API_BASE_URL}/api/briefs`, {
     method: "GET",
-    headers: { Accept: "application/json" },
+    headers: {
+      Accept: "application/json",
+      "X-Session-ID": getWorkspaceSessionId(),
+    },
   });
   const data = await response.json().catch(() => null);
   if (!response.ok) {
@@ -201,6 +246,7 @@ export async function saveBriefToBackend(
       headers: {
         "Content-Type": "application/json",
         Accept: "application/json",
+        "X-Session-ID": getWorkspaceSessionId(),
       },
       body: JSON.stringify(brief),
     }
@@ -221,7 +267,10 @@ export async function duplicateBriefOnBackend(
     `${API_BASE_URL}/api/briefs/${encodeURIComponent(briefId)}/duplicate`,
     {
       method: "POST",
-      headers: { Accept: "application/json" },
+      headers: {
+        Accept: "application/json",
+        "X-Session-ID": getWorkspaceSessionId(),
+      },
     }
   );
   const data = await response.json().catch(() => null);
@@ -241,7 +290,10 @@ export async function deleteBriefOnBackend(briefId: string): Promise<void> {
     `${API_BASE_URL}/api/briefs/${encodeURIComponent(briefId)}`,
     {
       method: "DELETE",
-      headers: { Accept: "application/json" },
+      headers: {
+        Accept: "application/json",
+        "X-Session-ID": getWorkspaceSessionId(),
+      },
     }
   );
   if (!response.ok && response.status !== 404) {
@@ -255,7 +307,10 @@ export async function deleteBriefOnBackend(briefId: string): Promise<void> {
 export async function clearBriefsOnBackend(): Promise<void> {
   const response = await fetch(`${API_BASE_URL}/api/briefs`, {
     method: "DELETE",
-    headers: { Accept: "application/json" },
+    headers: {
+      Accept: "application/json",
+      "X-Session-ID": getWorkspaceSessionId(),
+    },
   });
   if (!response.ok) {
     const data = await response.json().catch(() => null);
@@ -342,6 +397,7 @@ export async function updateTemplateOnBackend(
       headers: {
         "Content-Type": "application/json",
         Accept: "application/json",
+        "X-Session-ID": getWorkspaceSessionId(),
       },
       body: JSON.stringify(payload),
     }
@@ -365,7 +421,10 @@ export async function deleteTemplateOnBackend(
     `${API_BASE_URL}/api/templates/${encodeURIComponent(templateId)}`,
     {
       method: "DELETE",
-      headers: { Accept: "application/json" },
+      headers: {
+        Accept: "application/json",
+        "X-Session-ID": getWorkspaceSessionId(),
+      },
     }
   );
   if (!response.ok && response.status !== 404) {

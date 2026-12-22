@@ -281,14 +281,22 @@ function App() {
 
   // Screen 01 -> Screen 02 via FastAPI + Gemini
   const handleAnalyzeRequest = useCallback(
-    async (message: string, domain: WorkspaceDomain) => {
+    async (
+      message: string,
+      domain: WorkspaceDomain,
+      options?: { maskPii?: boolean }
+    ) => {
       if (isAnalyzing) return;
       setIsAnalyzing(true);
       setAnalysisError("");
       setWorkspacePrefill({ message, domain });
 
       try {
-        const analyzedBrief = await analyzeClientRequest(message, domain);
+        const analyzedBrief = await analyzeClientRequest(
+          message,
+          domain,
+          options
+        );
         setBriefs((prev) => {
           const next = [analyzedBrief, ...prev];
           saveBriefs(next);

@@ -92,18 +92,18 @@ def test_verifier_downgrades_ungrounded_confirmed_and_preserves_verbatim_quote()
         scope_ledger=[],
     )
 
-    verified, summary = verify_analysis(raw, original)
+    _messages, verified_reqs, cleaned, summary = verify_analysis(raw, original)
 
-    assert verified.requirements[0].classification == "Confirmed"
+    assert verified_reqs[0].classification == "Confirmed"
     assert (
-        verified.requirements[0].source_quote
+        verified_reqs[0].source_quote
         == "modern e-commerce website for my clothing brand"
     )
-    assert verified.requirements[1].classification == "Unverified"
-    assert verified.requirements[1].source_quote is None
-    assert "Downgraded from Confirmed to Unverified" in verified.requirements[1].explanation
-    assert verified.requirements[2].source_quote is None
-    assert verified.deliverables[0].completed is False
+    assert verified_reqs[1].classification == "Unverified"
+    assert verified_reqs[1].source_quote is None
+    assert "Downgraded from Confirmed to Unverified" in verified_reqs[1].explanation
+    assert verified_reqs[2].source_quote is None
+    assert cleaned.deliverables[0].completed is False
     assert summary.verified_quotes == 1
     assert summary.downgraded_to_unverified == 1
     assert summary.stripped_unverified_quotes == 2
@@ -150,7 +150,7 @@ def test_gemini_succeeds_on_first_attempt(monkeypatch):
     calls = 0
     sleeps: list[float] = []
 
-    def fake_call(_api_key: str, _model: str, _prompt: str) -> str:
+    def fake_call(*_args) -> str:
         nonlocal calls
         calls += 1
         return _sample_gemini_json()
@@ -176,7 +176,7 @@ def test_gemini_retries_once_on_503_then_succeeds(monkeypatch):
     calls = 0
     sleeps: list[float] = []
 
-    def fake_call(_api_key: str, _model: str, _prompt: str) -> str:
+    def fake_call(*_args) -> str:
         nonlocal calls
         calls += 1
         if calls == 1:
@@ -204,7 +204,7 @@ def test_gemini_returns_503_after_all_retries_exhausted(monkeypatch):
     calls = 0
     sleeps: list[float] = []
 
-    def fake_call(_api_key: str, _model: str, _prompt: str) -> str:
+    def fake_call(*_args) -> str:
         nonlocal calls
         calls += 1
         raise _make_api_error(503, "UNAVAILABLE", "High demand")
@@ -244,7 +244,7 @@ def test_gemini_does_not_retry_quota_or_auth_errors(
     calls = 0
     sleeps: list[float] = []
 
-    def fake_call(_api_key: str, _model: str, _prompt: str) -> str:
+    def fake_call(*_args) -> str:
         nonlocal calls
         calls += 1
         raise _make_api_error(code, status_text, f"Error {code}")

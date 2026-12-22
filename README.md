@@ -64,9 +64,9 @@ flowchart LR
 | Layer | Technology | Role |
 |---|---|---|
 | **Frontend** | React 19, TypeScript, Vite, Tailwind CSS, React Router DOM, Lucide React, Axios | Interactive workspace, Scope Ledger editor, Clarification Centre |
-| **Client Storage** | IndexedDB, Dexie.js | Local brief history and persistence without login |
-| **Backend** | Python, FastAPI, Uvicorn, Pydantic v2, HTTPX, python-dotenv | API orchestration, strict schema validation, source-span verification |
-| **AI Integration** | `google-genai` (Gemini 3.5 Flash-Lite) | Structured JSON requirement extraction and question generation |
+| **Client Storage** | Native `window.indexedDB` + `localStorage` + Backend SQLite | Local session-scoped history and offline cache without login |
+| **Backend** | Python, FastAPI, Uvicorn, Pydantic v2, SQLite | API orchestration, strict schema validation, deterministic verification, session-scoped persistence |
+| **AI Integration** | `google-genai` (`gemini-3.5-flash-lite`) | Structured JSON requirement extraction and question generation |
 | **Dev & Testing** | ESLint, Prettier, pytest, TypeScript types | Code quality, formatting, and backend testing |
 | **Target Hosting** | Vercel (Frontend) + Google Cloud Run / Railway (Backend) | Production deployment |
 
@@ -106,7 +106,16 @@ Create a `Backend/.env` file (never commit it) with your Gemini API key:
 
 ```env
 GEMINI_API_KEY=your_gemini_api_key_here
+GEMINI_MODEL=gemini-3.5-flash-lite
+FRONTEND_ORIGINS=http://localhost:5173,http://127.0.0.1:5173
+REQUEST_TIMEOUT_SECONDS=45
+ANALYZE_RATE_LIMIT_PER_MIN=15
 ```
+
+### Deployment
+
+- **Backend (Google Cloud Run / Railway):** Configured via [Backend/Dockerfile](file:///c:/Users/SHUBHAM/Desktop/BriefReady/Backend/Dockerfile) (runs `uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000}`). Set `GEMINI_API_KEY` and `FRONTEND_ORIGINS` in your cloud service environment.
+- **Frontend (Vercel):** Configured via [Frontend/vercel.json](file:///c:/Users/SHUBHAM/Desktop/BriefReady/Frontend/vercel.json). Set `VITE_API_BASE_URL` to your deployed backend URL (e.g. `https://your-backend-url.run.app`).
 
 Run backend tests (once test files are added):
 

@@ -146,3 +146,25 @@
 ::-webkit-scrollbar-thumb:hover {
   background: rgba(108, 112, 135, 0.42);
 }
+
+@media print {
+  aside,
+  .br-no-print {
+    display: none !important;
+  }
+
+  main {
+    padding-left: 0 !important;
+  }
+
+  body {
+    background: #ffffff !important;
+    color: #171b46 !important;
+  }
+
+  .br-card {
+    box-shadow: none !important;
+    border-color: #d5cfc4 !important;
+    break-inside: avoid;
+  }
+}

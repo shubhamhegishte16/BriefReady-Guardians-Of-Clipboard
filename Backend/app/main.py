@@ -39,7 +39,7 @@ app.add_middleware(
     allow_origins=_get_allowed_origins(),
     allow_credentials=False,
     allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
-    allow_headers=["Content-Type", "Accept"],
+    allow_headers=["Content-Type", "Accept", "X-Session-ID"],
 )
 
 

@@ -2,11 +2,14 @@ import {
   ArrowLeft,
   Check,
   Copy,
+  Download,
   FileText,
   HelpCircle,
   Info,
   ListChecks,
+  MessageSquareText,
   Plus,
+  Printer,
   Quote,
   Save,
   Scale,
@@ -32,7 +35,14 @@ import type {
   ScopeLedgerItem,
   ScopeStatus,
 } from "../types/briefready";
-import { formatBriefAsMarkdown, formatDate, formatTime, uid } from "../utils/storage";
+import {
+  downloadBriefAsJson,
+  formatBriefAsMarkdown,
+  formatClarificationMessage,
+  formatDate,
+  formatTime,
+  uid,
+} from "../utils/storage";
 
 interface BriefAnalysisPageProps {
   brief: ProjectBrief;
@@ -73,6 +83,7 @@ export function BriefAnalysisPage({
   const [activeFilter, setActiveFilter] = useState<
     "All" | RequirementClassification
   >("All");
+  const [highlightedReqId, setHighlightedReqId] = useState<string | null>(null);
   const [dirty, setDirty] = useState(false);
 
   // Add-item forms
@@ -140,6 +151,34 @@ export function BriefAnalysisPage({
       const md = formatBriefAsMarkdown(working, settings);
       await navigator.clipboard.writeText(md);
       onNotify("Project brief copied as Markdown.");
+    } catch {
+      onNotify("Unable to access clipboard.", "warning");
+    }
+  }
+
+  function handleExportJson() {
+    downloadBriefAsJson(working);
+    onNotify("Project brief exported as JSON.");
+  }
+
+  function handleExportPdf() {
+    window.print();
+  }
+
+  async function handleCopyClarificationMessage() {
+    try {
+      const msg = formatClarificationMessage(working);
+      await navigator.clipboard.writeText(msg);
+      onNotify("Clarification questions copied for WhatsApp / Email.");
+    } catch {
+      onNotify("Unable to access clipboard.", "warning");
+    }
+  }
+
+  async function handleCopySingleQuestion(questionText: string) {
+    try {
+      await navigator.clipboard.writeText(questionText);
+      onNotify("Question copied.");
     } catch {
       onNotify("Unable to access clipboard.", "warning");
     }
@@ -271,7 +310,7 @@ export function BriefAnalysisPage({
         />
 
         {/* Back link & header bar */}
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="br-no-print mb-4 flex flex-wrap items-center justify-between gap-3">
           <button
             type="button"
             onClick={() => onNavigate(backRoute)}
@@ -303,6 +342,22 @@ export function BriefAnalysisPage({
             >
               <Copy size={14} />
               <span>Copy Brief</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleExportJson}
+              className="br-btn-outline inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold"
+            >
+              <Download size={14} />
+              <span>Export JSON</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleExportPdf}
+              className="br-btn-outline inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold"
+            >
+              <Printer size={14} />
+              <span>Export PDF</span>
             </button>
             <button
               type="button"
@@ -488,7 +543,18 @@ export function BriefAnalysisPage({
                   {filteredRequirements.map((req) => (
                     <div
                       key={req.id}
-                      className="rounded-xl border border-line bg-surface-muted/35 p-4 space-y-2"
+                      onClick={() => {
+                        if (!isEditing && req.sourceSpan) {
+                          setHighlightedReqId((prev) =>
+                            prev === req.id ? null : req.id
+                          );
+                        }
+                      }}
+                      className={`rounded-xl border p-4 space-y-2 transition-colors ${
+                        highlightedReqId === req.id
+                          ? "border-brand-accent bg-brand-soft/30"
+                          : "border-line bg-surface-muted/35"
+                      } ${!isEditing && req.sourceSpan ? "cursor-pointer hover:border-brand-accent/45" : ""}`}
                     >
                       <div className="flex flex-wrap items-start justify-between gap-2">
                         <div className="flex-1 min-w-0">
@@ -819,7 +885,31 @@ export function BriefAnalysisPage({
                 />
               ) : (
                 <p className="rounded-xl border border-line bg-surface-muted/45 p-4 text-[13.5px] leading-relaxed text-ink-secondary whitespace-pre-wrap">
-                  {working.clientMessage || "No original message recorded."}
+                  {(() => {
+                    const msg = working.clientMessage;
+                    if (!msg) return "No original message recorded.";
+                    const activeReq = working.requirements.find(
+                      (r) => r.id === highlightedReqId
+                    );
+                    const span = activeReq?.sourceSpan;
+                    if (
+                      !span ||
+                      span.start < 0 ||
+                      span.end > msg.length ||
+                      span.start >= span.end
+                    ) {
+                      return msg;
+                    }
+                    return (
+                      <>
+                        {msg.slice(0, span.start)}
+                        <mark className="rounded bg-amber-200/85 dark:bg-amber-500/35 px-0.5 text-ink font-semibold">
+                          {msg.slice(span.start, span.end)}
+                        </mark>
+                        {msg.slice(span.end)}
+                      </>
+                    );
+                  })()}
                 </p>
               )}
             </section>
@@ -941,11 +1031,23 @@ export function BriefAnalysisPage({
             {/* Clarification Questions */}
             {settings.displayClarificationQuestions && (
               <section className="br-card rounded-2xl p-5 sm:p-6">
-                <div className="flex items-center gap-2.5 mb-4">
-                  <HelpCircle size={20} className="text-brand-accent" />
-                  <h2 className="font-display text-lg font-bold text-ink">
-                    Clarification Questions
-                  </h2>
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+                  <div className="flex items-center gap-2.5">
+                    <HelpCircle size={20} className="text-brand-accent" />
+                    <h2 className="font-display text-lg font-bold text-ink">
+                      Clarification Questions
+                    </h2>
+                  </div>
+                  {working.clarificationQuestions.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleCopyClarificationMessage}
+                      className="br-no-print br-btn-outline inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold"
+                    >
+                      <MessageSquareText size={13} />
+                      <span>Copy WhatsApp / Email</span>
+                    </button>
+                  )}
                 </div>
 
                 {working.clarificationQuestions.length === 0 ? (
@@ -963,16 +1065,27 @@ export function BriefAnalysisPage({
                           <p className="text-[13.5px] font-bold text-ink leading-snug">
                             {q.question}
                           </p>
-                          {isEditing && (
+                          <div className="br-no-print flex items-center gap-1.5 shrink-0">
                             <button
                               type="button"
-                              onClick={() => removeQuestion(q.id)}
-                              className="text-ink-muted hover:text-rose-600 shrink-0"
-                              aria-label="Remove question"
+                              onClick={() => handleCopySingleQuestion(q.question)}
+                              className="text-ink-muted hover:text-brand-accent"
+                              aria-label="Copy question"
+                              title="Copy question"
                             >
-                              <Trash2 size={14} />
+                              <Copy size={13} />
                             </button>
-                          )}
+                            {isEditing && (
+                              <button
+                                type="button"
+                                onClick={() => removeQuestion(q.id)}
+                                className="text-ink-muted hover:text-rose-600"
+                                aria-label="Remove question"
+                              >
+                                <Trash2 size={14} />
+                              </button>
+                            )}
+                          </div>
                         </div>
                         {q.reason && (
                           <p className="text-xs text-ink-muted">

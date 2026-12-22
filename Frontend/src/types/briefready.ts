@@ -55,6 +55,8 @@ export interface RequirementItem {
   classification: RequirementClassification;
   evidenceQuote?: string;
   explanation?: string;
+  sourceSpan?: { start: number; end: number };
+  messageId?: string;
 }
 
 export interface ScopeLedgerItem {

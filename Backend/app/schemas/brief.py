@@ -35,6 +35,18 @@ class ProjectOverview(BaseModel):
     main_objective: str = Field(..., min_length=1, max_length=400)
 
 
+class SourceSpan(BaseModel):
+    start: int = Field(..., ge=0)
+    end: int = Field(..., ge=0)
+
+
+class IndexedMessage(BaseModel):
+    id: str = Field(..., min_length=1)
+    text: str
+    start: int = Field(..., ge=0)
+    end: int = Field(..., ge=0)
+
+
 class RequirementItem(BaseModel):
     id: str = Field(..., min_length=1)
     title: str = Field(..., min_length=1, max_length=120)
@@ -45,6 +57,11 @@ class RequirementItem(BaseModel):
         description="Exact verbatim quote from the original client message, or null if none exists.",
     )
     explanation: str = Field(..., min_length=1, max_length=500)
+
+
+class VerifiedRequirementItem(RequirementItem):
+    source_span: Optional[SourceSpan] = None
+    message_id: Optional[str] = None
 
 
 class DeliverableItem(BaseModel):
@@ -85,17 +102,21 @@ class GeminiAnalysisOutput(BaseModel):
 class VerificationSummary(BaseModel):
     verified_quotes: int = 0
     downgraded_to_unverified: int = 0
+    downgraded_ambiguous: int = 0
     stripped_unverified_quotes: int = 0
+    rubric_missing_added: int = 0
 
 
 class AnalyzeResponse(BaseModel):
     original_message: str
+    messages: list[IndexedMessage] = Field(default_factory=list)
     overview: ProjectOverview
-    requirements: list[RequirementItem]
+    requirements: list[VerifiedRequirementItem]
     deliverables: list[DeliverableItem]
     clarification_questions: list[ClarificationQuestion]
     scope_ledger: list[ScopeLedgerItem]
     verification_summary: VerificationSummary
+    rubric_version: str
     model_used: str
 
 
@@ -109,6 +130,8 @@ class FrontendRequirementItem(BaseModel):
     classification: RequirementClassification
     evidenceQuote: Optional[str] = None
     explanation: Optional[str] = None
+    sourceSpan: Optional[SourceSpan] = None
+    messageId: Optional[str] = None
 
 
 class FrontendScopeLedgerItem(BaseModel):

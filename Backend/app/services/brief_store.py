@@ -7,6 +7,7 @@ from typing import Optional
 from app.schemas.brief import ProjectBriefRecord
 
 _DEFAULT_DB_PATH = Path(__file__).resolve().parent.parent.parent / "data" / "briefready.db"
+DEFAULT_SESSION_ID = "default"
 
 
 def _get_connection(db_path: Path = _DEFAULT_DB_PATH) -> sqlite3.Connection:
@@ -24,6 +25,7 @@ def init_db(db_path: Path = _DEFAULT_DB_PATH) -> None:
             """
             CREATE TABLE IF NOT EXISTS briefs (
                 id TEXT PRIMARY KEY,
+                session_id TEXT NOT NULL DEFAULT 'default',
                 title TEXT NOT NULL,
                 subtitle TEXT NOT NULL,
                 domain TEXT NOT NULL,
@@ -34,8 +36,16 @@ def init_db(db_path: Path = _DEFAULT_DB_PATH) -> None:
             )
             """
         )
+        cols = {
+            row["name"]
+            for row in conn.execute("PRAGMA table_info(briefs)").fetchall()
+        }
+        if "session_id" not in cols:
+            conn.execute(
+                "ALTER TABLE briefs ADD COLUMN session_id TEXT NOT NULL DEFAULT 'default'"
+            )
         conn.execute(
-            "CREATE INDEX IF NOT EXISTS idx_briefs_updated_at ON briefs(updated_at DESC)"
+            "CREATE INDEX IF NOT EXISTS idx_briefs_session_updated ON briefs(session_id, updated_at DESC)"
         )
         conn.commit()
 
@@ -49,10 +59,12 @@ def list_briefs(
     status: Optional[str] = None,
     date_filter: Optional[str] = None,
     db_path: Path = _DEFAULT_DB_PATH,
+    *,
+    session_id: str = DEFAULT_SESSION_ID,
 ) -> list[ProjectBriefRecord]:
     init_db(db_path)
-    query_parts = ["SELECT payload_json FROM briefs WHERE 1=1"]
-    params: list[str] = []
+    query_parts = ["SELECT payload_json FROM briefs WHERE session_id = ?"]
+    params: list[str] = [session_id]
 
     if status and status != "All Statuses":
         query_parts.append("AND status = ?")
@@ -95,26 +107,33 @@ def list_briefs(
 
 
 def get_brief(
-    brief_id: str, db_path: Path = _DEFAULT_DB_PATH
+    brief_id: str,
+    db_path: Path = _DEFAULT_DB_PATH,
+    *,
+    session_id: str = DEFAULT_SESSION_ID,
 ) -> Optional[ProjectBriefRecord]:
     init_db(db_path)
     with _get_connection(db_path) as conn:
         row = conn.execute(
-            "SELECT payload_json FROM briefs WHERE id = ?", (brief_id,)
+            "SELECT payload_json FROM briefs WHERE id = ? AND session_id = ?",
+            (brief_id, session_id),
         ).fetchone()
     return _row_to_brief(row) if row else None
 
 
 def upsert_brief(
-    brief: ProjectBriefRecord, db_path: Path = _DEFAULT_DB_PATH
+    brief: ProjectBriefRecord,
+    db_path: Path = _DEFAULT_DB_PATH,
+    *,
+    session_id: str = DEFAULT_SESSION_ID,
 ) -> ProjectBriefRecord:
     init_db(db_path)
     payload_json = json.dumps(brief.model_dump())
     with _get_connection(db_path) as conn:
         conn.execute(
             """
-            INSERT INTO briefs (id, title, subtitle, domain, status, created_at, updated_at, payload_json)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO briefs (id, session_id, title, subtitle, domain, status, created_at, updated_at, payload_json)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET
                 title = excluded.title,
                 subtitle = excluded.subtitle,
@@ -123,9 +142,11 @@ def upsert_brief(
                 created_at = excluded.created_at,
                 updated_at = excluded.updated_at,
                 payload_json = excluded.payload_json
+            WHERE briefs.session_id = excluded.session_id
             """,
             (
                 brief.id,
+                session_id,
                 brief.title,
                 brief.subtitle,
                 brief.domain,
@@ -140,9 +161,12 @@ def upsert_brief(
 
 
 def duplicate_brief(
-    brief_id: str, db_path: Path = _DEFAULT_DB_PATH
+    brief_id: str,
+    db_path: Path = _DEFAULT_DB_PATH,
+    *,
+    session_id: str = DEFAULT_SESSION_ID,
 ) -> Optional[ProjectBriefRecord]:
-    existing = get_brief(brief_id, db_path=db_path)
+    existing = get_brief(brief_id, db_path=db_path, session_id=session_id)
     if not existing:
         return None
     now_iso = datetime.now(timezone.utc).isoformat()
@@ -156,20 +180,35 @@ def duplicate_brief(
             "updatedAt": now_iso,
         }
     )
-    return upsert_brief(copy, db_path=db_path)
+    return upsert_brief(copy, db_path=db_path, session_id=session_id)
 
 
-def delete_brief(brief_id: str, db_path: Path = _DEFAULT_DB_PATH) -> bool:
+def delete_brief(
+    brief_id: str,
+    db_path: Path = _DEFAULT_DB_PATH,
+    *,
+    session_id: str = DEFAULT_SESSION_ID,
+) -> bool:
     init_db(db_path)
     with _get_connection(db_path) as conn:
-        cursor = conn.execute("DELETE FROM briefs WHERE id = ?", (brief_id,))
+        cursor = conn.execute(
+            "DELETE FROM briefs WHERE id = ? AND session_id = ?",
+            (brief_id, session_id),
+        )
         conn.commit()
         return cursor.rowcount > 0
 
 
-def clear_briefs(db_path: Path = _DEFAULT_DB_PATH) -> int:
+def clear_briefs(
+    db_path: Path = _DEFAULT_DB_PATH,
+    *,
+    session_id: str = DEFAULT_SESSION_ID,
+) -> int:
     init_db(db_path)
     with _get_connection(db_path) as conn:
-        cursor = conn.execute("DELETE FROM briefs")
+        cursor = conn.execute(
+            "DELETE FROM briefs WHERE session_id = ?",
+            (session_id,),
+        )
         conn.commit()
         return cursor.rowcount

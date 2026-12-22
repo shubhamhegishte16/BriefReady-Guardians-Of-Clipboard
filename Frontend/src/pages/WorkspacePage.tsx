@@ -33,7 +33,11 @@ interface WorkspacePageProps {
   analysisError?: string;
   onNavigate: (route: PageRoute) => void;
   onOpenMobileMenu: () => void;
-  onAnalyze: (message: string, domain: WorkspaceDomain) => Promise<void> | void;
+  onAnalyze: (
+    message: string,
+    domain: WorkspaceDomain,
+    options?: { maskPii?: boolean }
+  ) => Promise<void> | void;
 }
 
 const DOMAIN_OPTIONS: {
@@ -67,6 +71,7 @@ export function WorkspacePage({
   const [selectedDomain, setSelectedDomain] = useState<WorkspaceDomain | null>(
     initialDomain ?? mapSettingsDomain(defaultDomain)
   );
+  const [maskPii, setMaskPii] = useState(false);
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -98,7 +103,9 @@ export function WorkspacePage({
       return;
     }
     setError("");
-    void onAnalyze(message.trim(), selectedDomain ?? "General Software");
+    void onAnalyze(message.trim(), selectedDomain ?? "General Software", {
+      maskPii,
+    });
   }
 
   return (
@@ -307,7 +314,17 @@ export function WorkspacePage({
 
           {/* Footer / Analyze CTA */}
           <div className="mt-5 flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-between gap-3">
-            <div className="text-[12.5px] min-w-0">
+            <div className="space-y-1.5 text-[12.5px] min-w-0">
+              <label className="inline-flex items-center gap-2 text-xs font-medium text-ink-secondary cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={maskPii}
+                  disabled={isAnalyzing}
+                  onChange={(e) => setMaskPii(e.target.checked)}
+                  className="h-3.5 w-3.5 rounded border-line-strong text-brand-accent focus:ring-brand-accent"
+                />
+                <span>Mask client PII (emails, phones, URLs) before AI analysis</span>
+              </label>
               {error || analysisError ? (
                 <p className="font-semibold text-rose-600 dark:text-rose-400">
                   {error || analysisError}

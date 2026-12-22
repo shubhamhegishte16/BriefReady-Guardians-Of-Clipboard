@@ -332,6 +332,81 @@ export function formatBriefAsMarkdown(
   return lines.join("\n");
 }
 
+export function formatClarificationMessage(brief: ProjectBrief): string {
+  const openQuestions = brief.clarificationQuestions.filter((q) => !q.answered);
+  const target =
+    openQuestions.length > 0 ? openQuestions : brief.clarificationQuestions;
+
+  if (target.length === 0) {
+    return `Hi! Everything looks clear for "${brief.title}". Ready to proceed whenever you are.`;
+  }
+
+  const groups: Record<"P0" | "P1" | "P2" | "Other", typeof target> = {
+    P0: [],
+    P1: [],
+    P2: [],
+    Other: [],
+  };
+
+  target.forEach((q) => {
+    const prio =
+      q.priority ??
+      (q.reason.match(/^\[(P0|P1|P2)\]/)?.[1] as "P0" | "P1" | "P2" | undefined);
+    if (prio === "P0" || prio === "P1" || prio === "P2") {
+      groups[prio].push(q);
+    } else {
+      groups.Other.push(q);
+    }
+  });
+
+  const lines: string[] = [
+    `Hi! Thanks for sharing the details for *${brief.title}*.`,
+    "Before we lock in the scope, timeline, and estimate, could you clarify a few quick points?",
+    "",
+  ];
+
+  const labels: { key: keyof typeof groups; heading: string }[] = [
+    { key: "P0", heading: "Critical (Needed to Start — P0)" },
+    { key: "P1", heading: "Important Implementation Details (P1)" },
+    { key: "P2", heading: "Additional Refinements (P2)" },
+    { key: "Other", heading: "Questions" },
+  ];
+
+  let idx = 1;
+  labels.forEach(({ key, heading }) => {
+    if (groups[key].length === 0) return;
+    lines.push(`*${heading}:*`);
+    groups[key].forEach((q) => {
+      lines.push(`${idx}. ${q.question}`);
+      idx += 1;
+    });
+    lines.push("");
+  });
+
+  lines.push("Once you confirm these, I'll share the finalized plan and next steps.");
+  return lines.join("\n");
+}
+
+export function downloadBriefAsJson(brief: ProjectBrief): void {
+  const slug =
+    brief.title
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 48) || "project-brief";
+  const blob = new Blob([JSON.stringify(brief, null, 2)], {
+    type: "application/json",
+  });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `briefready-${slug}.json`;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
+
 export function formatDate(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso;
