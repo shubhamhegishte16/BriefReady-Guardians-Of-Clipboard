@@ -2,6 +2,7 @@ import type {
   AppInfo,
   AppSettings,
   BriefTemplate,
+  DetailLevel,
   ProjectBrief,
   RequirementClassification,
   ScopeStatus,
@@ -103,7 +104,7 @@ function extractErrorMessage(payload: unknown, fallback: string): string {
 export async function analyzeClientRequest(
   clientMessage: string,
   projectDomain: WorkspaceDomain,
-  options?: { maskPii?: boolean }
+  options?: { maskPii?: boolean; detailLevel?: DetailLevel }
 ): Promise<ProjectBrief> {
   const controller = new AbortController();
   const timeoutId = window.setTimeout(() => controller.abort(), 50000);
@@ -123,6 +124,7 @@ export async function analyzeClientRequest(
       body: JSON.stringify({
         client_message: piiResult.maskedText,
         project_domain: projectDomain,
+        detail_level: options?.detailLevel ?? "Balanced",
       }),
       signal: controller.signal,
     });

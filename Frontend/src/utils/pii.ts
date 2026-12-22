@@ -21,7 +21,7 @@ const PII_PATTERNS: { type: string; regex: RegExp }[] = [
   },
   {
     type: "PHONE",
-    regex: /(?:\+?\d{1,3}[\s.-]?)?(?:\(?\d{3}\)?[\s.-]?)\d{3}[\s.-]?\d{4}\b/g,
+    regex: /(?:\+?\d{1,3}[\s.-]?)?(?:\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}|\d{5}[\s.-]?\d{5}|\d{10})\b/g,
   },
   {
     type: "HANDLE",

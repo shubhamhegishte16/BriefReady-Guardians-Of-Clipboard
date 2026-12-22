@@ -146,3 +146,22 @@ def test_session_scoped_briefs_isolation(tmp_path, monkeypatch):
         ).status_code
         == 404
     )
+
+
+def test_detail_level_prompt_and_validation():
+    from app.services.gemini import _build_system_instruction
+
+    concise_prompt = _build_system_instruction("Website", "Concise")
+    detailed_prompt = _build_system_instruction("Website", "Detailed")
+    assert "DETAIL LEVEL = Concise" in concise_prompt
+    assert "DETAIL LEVEL = Detailed" in detailed_prompt
+
+    r_invalid = client.post(
+        "/api/analyze",
+        json={
+            "client_message": "Build a website.",
+            "project_domain": "Website",
+            "detail_level": "Extreme",
+        },
+    )
+    assert r_invalid.status_code == 422

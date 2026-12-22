@@ -36,6 +36,7 @@ async def analyze_request(
         raw_analysis, model_used = await analyze_with_gemini(
             client_message=payload.client_message,
             project_domain=payload.project_domain,
+            detail_level=payload.detail_level,
         )
     except GeminiServiceError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc

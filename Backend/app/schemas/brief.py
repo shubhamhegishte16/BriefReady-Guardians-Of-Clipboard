@@ -2,6 +2,7 @@ from typing import Literal, Optional
 from pydantic import BaseModel, Field, field_validator
 
 ProjectDomain = Literal["Website", "Mobile App", "Branding", "General Software"]
+DetailLevel = Literal["Concise", "Balanced", "Detailed"]
 RequirementClassification = Literal["Confirmed", "Unclear", "Missing", "Unverified"]
 PriorityLevel = Literal["P0", "P1", "P2"]
 DeliverableSourceType = Literal["Requested", "Suggested"]
@@ -17,6 +18,10 @@ class AnalyzeRequest(BaseModel):
     project_domain: ProjectDomain = Field(
         default="General Software",
         description="Selected project domain.",
+    )
+    detail_level: DetailLevel = Field(
+        default="Balanced",
+        description="Requested brief detail level.",
     )
 
     @field_validator("client_message")

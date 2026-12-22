@@ -295,7 +295,7 @@ function App() {
         const analyzedBrief = await analyzeClientRequest(
           message,
           domain,
-          options
+          { ...options, detailLevel: settings.detailLevel }
         );
         setBriefs((prev) => {
           const next = [analyzedBrief, ...prev];
@@ -319,7 +319,7 @@ function App() {
         setIsAnalyzing(false);
       }
     },
-    [isAnalyzing, navigate, notify]
+    [isAnalyzing, navigate, notify, settings.detailLevel]
   );
 
   // Screen 02 save
